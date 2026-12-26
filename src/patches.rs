@@ -277,7 +277,7 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
         // Even 4 GB is not enough for native 8K (VICTORY_RENDER_SCALE=1). The target allocator (+0x193e1df) can take
         // title memory directly (+0x5f3fcc0) and only falls back to that heap when the call fails; the game picks
         // that path per resource (flag 0x40, [rsi+0x45] bit 4) and frees by the heap bit it sets (+0x193e274).
-        // Only divert every target there when the grown heap actually hits the 4 GB cap â€” forcing it at 3440x1440
+        // Only divert every target there when the grown heap actually hits the 4 GB cap Ã¢â‚¬â€ forcing it at 3440x1440
         // native caused Scaleform UI gradient backgrounds/highlights to render invisible on PengVIn.
         if raw_size >= 0xfff0_0000 {
             p.push((0x193e1e3, hex("7514"), hex("eb14")));
@@ -498,9 +498,7 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> V
     p.push((FIT_CAVE, vec![0; cave.len()], cave));
     let call = |to: usize| [vec![0xe8], rel(to, FIT_HOOK + 5).to_vec()].concat();
     p.push((FIT_HOOK, call(DESIGN_GETTER), call(FIT_CAVE)));
-    if !o.loading_fill {
-        p.extend(loading_art());
-    }
+    p.extend(loading_art());
     let mut entry = None;
     if let Some(k) = menu_k {
         let cave = menu_cave(rx, ry, k, MENU_STATE.as_ptr() as usize);
@@ -1404,15 +1402,14 @@ mod tests {
     }
 
     #[test]
-    fn loading_art_is_fitted_unless_fill() {
+    fn loading_art_is_always_fitted() {
         let (c, _) = super::showall_cave();
         std::fs::write(std::env::temp_dir().join("showall_cave.bin"), &c).unwrap();
         assert!(super::SHOWALL_CAVE + c.len() <= super::MENU_CAVE);
         assert!(super::FIT_CAVE + super::fit_cave().len() <= super::SHOWALL_CAVE);
-        let o = |fill| crate::options::Options { res: Some((3440, 1440)), loading_fill: fill, ..Default::default() };
+        let o = crate::options::Options { res: Some((3440, 1440)), ..Default::default() };
         let hooked = |p: Vec<super::Patch>| p.iter().any(|x| x.0 == super::SCALE_MODE_READ && x.1 == super::hex("8b86f0000000"));
-        assert!(hooked(super::memory_only(&o(false), None, None)));
-        assert!(!hooked(super::memory_only(&o(true), None, None)));
+        assert!(hooked(super::memory_only(&o, None, None)));
     }
 
     #[test]

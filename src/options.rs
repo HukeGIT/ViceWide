@@ -3,13 +3,13 @@ use crate::sys::dll_dir;
 
 const INI_NAME: &str = "vicewide.ini";
 pub const SAFEZONE_VANILLA_MIN: f64 = 0.93;
-const HEADER: &str = "// ViceWide by Huke - GTA VI ultrawide & camera options for LMB. Edit, save, then start the game again.
-// Anything left empty (or missing) is ignored: its effect is simply not applied.
-// This file is created once; updates only add options that are missing, they never change your values.
+const HEADER: &str = "// ViceWide by Huke - GTA VI ultrawide & camera options for LMB.
+// Press F12 in-game to adjust FOV, camera, and HUD settings live (menu_key below to rebind).
+// Empty entries are ignored. This file is created once; updates only add missing keys.
 ";
 
 /// (first key, text): one block per option, so an older file can be topped up with the ones it lacks.
-const BLOCKS: [(&str, &str); 15] = [
+const BLOCKS: [(&str, &str); 14] = [
     ("auto_res", "
 // Automatic resolution: true = while res_x and res_y below are empty, use the monitor's own resolution (the HUD
 // and menus scale to it). false or empty = off (the game keeps its own resolution).
@@ -66,11 +66,6 @@ hud_scale =
 // Leave empty to keep the game's 0.93 floor on that axis.
 safezone_min_x =
 safezone_min_y =
-"),
-    ("loading_art", "
-// Loading screen artwork on screens that are not 16:9. fit = the whole picture with black bars at the sides,
-// fill = the game's own way (zoomed to fill the screen, top and bottom cut off). Empty = fit.
-loading_art = fit
 "),
     ("disable_upscaling", "
 // Turn off upscaling so the game renders at full native resolution (sharper, heavier on the GPU):
@@ -182,8 +177,6 @@ pub struct Options {
     pub disable_upscaling: DisableUpscaling,
     pub ignore_gamever: bool,
     pub borderless: Borderless,
-    /// Loading screen art zoomed to fill the screen (the game's own way) instead of fitted with bars.
-    pub loading_fill: bool,
 }
 
 /// `key = value` lines; `//`, `;` and `#` start a comment. Unknown keys are ignored.
@@ -335,16 +328,7 @@ fn parse(text: &str) -> Options {
         Some("game") => DisableUpscaling::Game,
         _ => DisableUpscaling::Off,
     };
-    let loading_fill = match value(text, "loading_art").map(|v| v.to_ascii_lowercase()) {
-        None => false,
-        Some(v) if v == "fit" => false,
-        Some(v) if v == "fill" => true,
-        Some(v) => {
-            crate::log::info(&format!("loading_art = {v} is not fit or fill; fit used"));
-            false
-        }
-    };
-    Options { res, auto_res, fov, tp_fov, fp_fov, veh_fov, veh_height, hud_scale, safezone_min_x, safezone_min_y, disable_upscaling, ignore_gamever, borderless, loading_fill }
+    Options { res, auto_res, fov, tp_fov, fp_fov, veh_fov, veh_height, hud_scale, safezone_min_x, safezone_min_y, disable_upscaling, ignore_gamever, borderless }
 }
 
 #[cfg(test)]
@@ -413,8 +397,8 @@ mod tests {
         let new = top_up(&old.replace("res_x =", "res_x = 3440").replace("res_y =", "res_y = 1440"));
         assert!(missing(Some(&new)).is_empty());
         let (a, r, h) = (new.find("auto_res = true").unwrap(), new.find("// Output resolution").unwrap(), new.find("hud_scale =").unwrap());
-        let (sx, sy, la) = (new.find("safezone_min_x =").unwrap(), new.find("safezone_min_y =").unwrap(), new.find("loading_art = fit").unwrap());
-        assert!(new.find("This file is created once").unwrap() < a && a < r && r < h && h < sx && sx < sy && sy < la, "{new}");
+        let (sx, sy, du) = (new.find("safezone_min_x =").unwrap(), new.find("safezone_min_y =").unwrap(), new.find("disable_upscaling = off").unwrap());
+        assert!(new.find("This file is created once").unwrap() < a && a < r && r < h && h < sx && sx < sy && sy < du, "{new}");
         assert!(new.contains("auto_res = true\n\n// Output resolution") && new.contains("res_x = 3440\nres_y = 1440\n"));
         assert_eq!(top_up(&new), new, "nothing to add twice");
     }

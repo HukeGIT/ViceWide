@@ -1,19 +1,24 @@
 # ViceWide
 
-Standalone GTA VI ultrawide mod built for Larp MB (LMB), with byte-signature detection and live INI hot-reload.
+Standalone GTA VI ultrawide & camera mod for Larp MB (LMB), with byte-signature detection and an in-game D3D12 menu.
 
-Drop `dxgi.dll` next to `victory.exe` (in LMB: `bin\dxgi.dll`). On first launch it creates `vicewide.ini` and `vicewide.log`.
+## Install
+Drop `dxgi.dll` into `Larp MB\bin\dxgi.dll` (back up the original first). On first launch it creates `vicewide.ini` and `vicewide.log`.
 
-## Features (`v0.1.0`)
-- Ultrawide resolution and aspect ratio patches
-- Gameplay and cutscene FOV scaling (`thirdperson_fov_scale`, `firstperson_fov_scale`, `cutscene_fov_scale`) with live 500 ms `vicewide.ini` hot-reload
-- HUD scale (`hud_scale`, restart to apply) and safezone minimum overrides (`safezone_min_x`, `safezone_min_y`)
-- Upscaler disable options (`disable_upscaling`)
-- Clean launch-truncated `vicewide.log` with explicit signature match/mismatch logging
+## Features (`v0.3.0`)
+- Ultrawide resolution and aspect ratio patches (`auto_res`, `res_x`, `res_y`)
+- Loading screens forced to `fit` (full artwork with clean side bars on non-16:9 displays)
+- In-game Vice City D3D12 overlay menu (default **`F12`**, live-rebindable hotkey) with grouped **FOV**, **CAMERA**, and **HUD** sections
+- Live sliders: Third-Person FOV, First-Person FOV, Vehicle FOV, Cutscene FOV, Vehicle Cam Height, Safe Zone Min X/Y
+- Smooth FOV and camera height interpolation when entering/exiting vehicles
+- Gameplay camera freeze while the menu is open (keyboard stays active)
+- HUD scale (`hud_scale`, restart required)
+- Launch toast with live monitor resolution detection and subtle Vice neon edge glow
+- Dynamic SDR/HDR swapchain format detection
+- Upscaler disable option (`disable_upscaling`: `off`, `game`, `full`)
 
-## Roadmap
-- `v0.2.0`: Floating draggable `F10` ImGui overlay (saving position to `vicewide.ini`), live sliders, cutscene pillarbox bars, Copy Diagnostics
-- `v0.3.0+`: Separate vehicle FOV and camera height patches
+## Known Issues
+- Setting `hud_scale` below `0.9` on super-ultrawide (`32:9`) can make pause-menu map icons appear large relative to the map frame. Workaround: use `hud_scale = 0.9` or `1.0`.
 
 ## Credits & License
-Based in part on MIT-licensed code from [outcome/VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) (`Copyright (c) 2026 PicaroDL`). See `LICENSE` and `THIRD_PARTY_NOTICES.md`.
+Licensed under MIT. Based in part on [outcome/VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) (`Copyright (c) 2026 PicaroDL`). See `LICENSE` and `THIRD_PARTY_NOTICES.md`.
