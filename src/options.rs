@@ -463,3 +463,15 @@ pub fn save_keys(pairs: &[(&str, String)]) -> std::io::Result<()> {
     }
     std::fs::write(path, lines.join("\n") + "\n")
 }
+pub fn read_key_str(key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(ini_path()).ok()?;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("//") || t.starts_with('#') || t.starts_with(';') { continue; }
+        if let Some((k, v)) = t.split_once('=') && k.trim().eq_ignore_ascii_case(key) {
+            let val = v.trim();
+            if !val.is_empty() { return Some(val.to_string()); }
+        }
+    }
+    None
+}

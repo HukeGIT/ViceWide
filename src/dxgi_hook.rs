@@ -21,7 +21,6 @@ const WM_LBUTTONDBLCLK: u32 = 0x0203;
 #[repr(C)] struct Point { x: i32, y: i32 }
 const CUR_S: i32 = 16;
 const CUR_PITCH: usize = 256;
-const VK_F10: usize = 0x79;
 const VK_ESCAPE: usize = 0x1B;
 
 static ORIG_CREATE_SC_HWND: AtomicUsize = AtomicUsize::new(0);
@@ -644,13 +643,15 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
     let vw = VIEW_W.load(Ordering::Relaxed) as i32;
     let vh = VIEW_H.load(Ordering::Relaxed) as i32;
     match msg {
-        WM_KEYDOWN | WM_SYSKEYDOWN if wp == VK_F10 && (lp & (1 << 30)) == 0 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ui::is_binding_key() && (lp & (1 << 30)) == 0 => {
+            ui::capture_hotkey(wp);
+            return 0;
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN if wp == ui::hotkey_vk() && (lp & (1 << 30)) == 0 => {
             ui::toggle(vw, vh);
             // Do not swallow F10 so LMB's menu opens and closes right alongside ViceWide.
         }
-        WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => {
-            // Let Esc pass through so LMB's menu closes too.
-        }
+        WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => return 0,
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if ui::is_visible() => {
             let mx = (lp & 0xFFFF) as i16 as i32;
             let my = ((lp >> 16) & 0xFFFF) as i16 as i32;

@@ -11,25 +11,24 @@ use crate::options;
 use crate::sys::{wide, Rect};
 
 pub const UI_W: i32 = 380;
-pub const UI_H: i32 = 472;
+pub const UI_H: i32 = 508;
 const HEADER_H: i32 = 84;
 const PAD: i32 = 18;
 const SLIDER_H: i32 = 44;
 const SLIDER_Y0: i32 = HEADER_H + 14;
-const BTN_Y: i32 = SLIDER_Y0 + 6 * SLIDER_H + 12;
+const HK_Y: i32 = SLIDER_Y0 + 6 * SLIDER_H + 6;
+const BTN_Y: i32 = HK_Y + 42;
 const BTN_H: i32 = 32;
 const BTN_GAP: i32 = 10;
 
 const TRANSPARENT: i32 = 1;
 const DT_LEFT: u32 = 0x0000;
 const DT_CENTER: u32 = 0x0001;
-const DT_RIGHT: u32 = 0x0002;
 const DT_VCENTER: u32 = 0x0004;
 const DT_SINGLELINE: u32 = 0x0020;
 
 const FW_NORMAL: i32 = 400;
 const FW_SEMIBOLD: i32 = 600;
-const FW_BOLD: i32 = 700;
 const FW_EXTRABOLD: i32 = 800;
 const CLEARTYPE_QUALITY: u32 = 5;
 const DEFAULT_CHARSET: u32 = 1;
@@ -41,9 +40,6 @@ const COL_MUTED: u32 = 0x00C8_B2C4;
 const COL_CYAN: u32 = 0x00F6_F936;      // #36F9F6
 const COL_PINK: u32 = 0x009E_4DFF;      // #FF4D9E
 const COL_CORAL: u32 = 0x0066_9BFF;     // #FF9B66
-const COL_BTN: u32 = 0x002C_1D24;       // #241D2C
-const COL_BTN_HOV: u32 = 0x0040_2A35;   // #352A40
-const COL_BORDER: u32 = 0x0052_3646;    // #463652
 
 #[repr(C)]
 struct BitmapInfoHeader {
@@ -110,6 +106,9 @@ struct UiState {
     dragging_slider: Option<usize>,
     hover_btn: Option<usize>,
     hover_close: bool,
+    hover_hk: bool,
+    binding_key: bool,
+    hotkey_vk: usize,
     status: String,
 }
 
@@ -126,9 +125,83 @@ static STATE: Mutex<UiState> = Mutex::new(UiState {
     dragging_slider: None,
     hover_btn: None,
     hover_close: false,
+    hover_hk: false,
+    binding_key: false,
+    hotkey_vk: 0x79,
     status: String::new(),
 });
 
+pub fn vk_name(vk: usize) -> String {
+    match vk {
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        0x2D => "Ins".to_string(),
+        0x2E => "Del".to_string(),
+        0x21 => "PgUp".to_string(),
+        0x22 => "PgDn".to_string(),
+        0x24 => "Home".to_string(),
+        0x23 => "End".to_string(),
+        0xC0 => "`".to_string(),
+        0x09 => "Tab".to_string(),
+        0x60..=0x69 => format!("Num{}", vk - 0x60),
+        0x41..=0x5A => ((vk as u8) as char).to_string(),
+        _ => format!("VK{vk:X}"),
+    }
+}
+
+fn vk_from_name(s: &str) -> Option<usize> {
+    let u = s.trim().to_ascii_uppercase();
+    if let Some(n) = u.strip_prefix('F').and_then(|r| r.parse::<usize>().ok()) && (1..=12).contains(&n) {
+        return Some(0x6F + n);
+    }
+    if let Some(n) = u.strip_prefix("NUM").and_then(|r| r.parse::<usize>().ok()) && n <= 9 {
+        return Some(0x60 + n);
+    }
+    if u.len() == 1 {
+        let b = u.as_bytes()[0];
+        if b.is_ascii_uppercase() { return Some(b as usize); }
+        if b == b'`' { return Some(0xC0); }
+    }
+    match u.as_str() {
+        "INS" | "INSERT" => Some(0x2D),
+        "DEL" | "DELETE" => Some(0x2E),
+        "PGUP" | "PAGEUP" => Some(0x21),
+        "PGDN" | "PAGEDOWN" => Some(0x22),
+        "HOME" => Some(0x24),
+        "END" => Some(0x23),
+        "TAB" => Some(0x09),
+        _ => u.strip_prefix("VK").and_then(|h| usize::from_str_radix(h, 16).ok()),
+    }
+}
+
+pub fn hotkey_vk() -> usize {
+    let mut st = STATE.lock().unwrap();
+    if !st.loaded {
+        if let Some(k) = options::read_key_str("menu_key").and_then(|s| vk_from_name(&s)) { st.hotkey_vk = k; }
+        st.loaded = true;
+    }
+    st.hotkey_vk
+}
+
+pub fn is_binding_key() -> bool { STATE.lock().unwrap().binding_key }
+
+pub fn capture_hotkey(vk: usize) -> bool {
+    let mut st = STATE.lock().unwrap();
+    if !st.binding_key { return false; }
+    st.binding_key = false;
+    if vk == 0x1B {
+        st.status = "Hotkey change cancelled".to_string();
+    } else {
+        st.hotkey_vk = vk;
+        let name = vk_name(vk);
+        let _ = options::save_keys(&[("menu_key", name.clone())]);
+        log::info(&format!("overlay: menu hotkey set to {name}"));
+        st.status = format!("Hotkey set to {name}");
+    }
+    st.dirty = true;
+    true
+}
+
+fn hk_rect() -> Rect { Rect { l: UI_W - PAD - 92, t: HK_Y, r: UI_W - PAD, b: HK_Y + 26 } }
 fn load_from_ini(st: &mut UiState) {
     if let Some(o) = options::read_current() {
         st.values[0] = o.tp_fov.unwrap_or(1.0) as f32;
@@ -140,6 +213,7 @@ fn load_from_ini(st: &mut UiState) {
     }
     if let Some(x) = options::read_key_i32("menu_x") { st.pos_x = x; }
     if let Some(y) = options::read_key_i32("menu_y") { st.pos_y = y; }
+    if let Some(k) = options::read_key_str("menu_key").and_then(|s| vk_from_name(&s)) { st.hotkey_vk = k; }
     st.loaded = true;
     st.dirty = true;
 }
@@ -158,6 +232,7 @@ fn save_all(st: &mut UiState) {
         ("hud_scale", format!("{:.2}", st.values[5])),
         ("menu_x", st.pos_x.to_string()),
         ("menu_y", st.pos_y.to_string()),
+        ("menu_key", vk_name(st.hotkey_vk)),
     ];
     match options::save_keys(&pairs) {
         Ok(()) => {
@@ -232,7 +307,7 @@ pub fn hide() -> bool {
     if st.visible {
         st.visible = false;
         st.dragging_panel = false;
-        st.dragging_slider = None;
+        st.dragging_slider = None; st.binding_key = false;
         true
     } else {
         false
@@ -258,7 +333,7 @@ pub fn on_mouse_down(mx: i32, my: i32) -> bool {
     if in_rect(lx, ly, close_rect()) {
         st.visible = false;
         st.dragging_panel = false;
-        st.dragging_slider = None;
+        st.dragging_slider = None; st.binding_key = false;
         return true;
     }
     for i in 0..SLIDERS.len() {
@@ -268,6 +343,12 @@ pub fn on_mouse_down(mx: i32, my: i32) -> bool {
             update_slider_from_x(&mut st, i, lx);
             return true;
         }
+    }
+    if in_rect(lx, ly, hk_rect()) {
+        st.binding_key = !st.binding_key;
+        st.status = if st.binding_key { "Press any key (Esc to cancel)".to_string() } else { String::new() };
+        st.dirty = true;
+        return true;
     }
     for i in 0..BUTTONS.len() {
         if in_rect(lx, ly, btn_rect(i)) {
@@ -284,7 +365,7 @@ pub fn on_mouse_down(mx: i32, my: i32) -> bool {
                         st.values[j] = d.default;
                         apply_slider_value(j, d.default);
                     }
-                    log::info("overlay: reset settings to defaults");
+                    st.hotkey_vk = 0x79; log::info("overlay: reset settings to defaults");
                     st.status = "Reset to defaults (Save to keep)".to_string();
                 }
                 _ => {}
@@ -317,10 +398,12 @@ pub fn on_mouse_move(mx: i32, my: i32, vw: i32, vh: i32) -> bool {
     }
     if lx >= 0 && ly >= 0 && lx <= UI_W && ly <= UI_H {
         let hc = in_rect(lx, ly, close_rect());
+        let hhk = in_rect(lx, ly, hk_rect());
         let hb = (0..BUTTONS.len()).find(|&i| in_rect(lx, ly, btn_rect(i)));
-        if hc != st.hover_close || hb != st.hover_btn {
+        if hc != st.hover_close || hb != st.hover_btn || hhk != st.hover_hk {
             st.hover_close = hc;
             st.hover_btn = hb;
+            st.hover_hk = hhk;
             st.dirty = true;
         }
     } else if st.hover_close || st.hover_btn.is_some() {
@@ -340,7 +423,7 @@ pub fn on_mouse_up() -> bool {
             st.dragging_panel = false;
             save = Some((st.pos_x, st.pos_y));
         }
-        st.dragging_slider = None;
+        st.dragging_slider = None; st.binding_key = false;
         was_drag
     };
     if let Some((x, y)) = save { save_pos(x, y); }
@@ -465,7 +548,7 @@ fn draw_palm(buf: &mut [u8], bx: f32, by: f32, scale: f32, lean: f32) {
     }
 }
 
-fn paint_vice_bg(buf: &mut [u8], values: &[f32; 6], hover_btn: Option<usize>, hover_close: bool) {
+fn paint_vice_bg(buf: &mut [u8], values: &[f32; 6], hover_btn: Option<usize>, hover_close: bool, hover_hk: bool, binding_key: bool) {
     // 1. Body dark glass gradient (#16111F -> #100E18)
     for y in HEADER_H..UI_H {
         let t = (y - HEADER_H) as f32 / (UI_H - HEADER_H) as f32;
@@ -599,6 +682,13 @@ fn paint_vice_bg(buf: &mut [u8], values: &[f32; 6], hover_btn: Option<usize>, ho
         }
     }
 
+        // 9b. Live Menu Hotkey pill
+    let hr = hk_rect();
+    let hfill = if binding_key { (78.0, 34.0, 74.0) } else if hover_hk { (58.0, 44.0, 74.0) } else { (36.0, 26.0, 48.0) };
+    let hborder = if binding_key { (54.0, 249.0, 246.0) } else if hover_hk { (255.0, 77.0, 158.0) } else { (92.0, 70.0, 112.0) };
+    fill_round_rect(buf, hr, 7.0, hfill, 0.95);
+    stroke_round_rect(buf, hr, 7.0, hborder, if binding_key || hover_hk { 0.9 } else { 0.55 });
+
     // 10. Sleek action buttons ("Save" highlighted with pink neon border)
     for i in 0..BUTTONS.len() {
         let r = btn_rect(i);
@@ -629,11 +719,11 @@ unsafe fn draw_str(hdc: *mut c_void, text: &str, mut r: Rect, fmt: u32, color: u
 
 /// Returns fresh RGBA8 pixels (UI_W * UI_H * 4) whenever the UI needs re-uploading.
 pub fn take_dirty_rgba() -> Option<Vec<u8>> {
-    let (values, hover_btn, hover_close, status) = {
+    let (values, hover_btn, hover_close, hover_hk, binding_key, hk_label, status) = {
         let mut st = STATE.lock().unwrap();
         if !st.dirty { return None; }
         st.dirty = false;
-        (st.values, st.hover_btn, st.hover_close, st.status.clone())
+        (st.values, st.hover_btn, st.hover_close, st.hover_hk, st.binding_key, vk_name(st.hotkey_vk), st.status.clone())
     };
 
     unsafe {
@@ -665,7 +755,7 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
 
         let n = (UI_W * UI_H) as usize;
         let bgra = std::slice::from_raw_parts_mut(bits as *mut u8, n * 4);
-        paint_vice_bg(bgra, &values, hover_btn, hover_close);
+        paint_vice_bg(bgra, &values, hover_btn, hover_close, hover_hk, binding_key);
 
         let face = wide("Segoe UI");
         let f_title = CreateFontW(-26, 0, 0, 0, FW_EXTRABOLD, 1, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
@@ -685,7 +775,7 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
         draw_str(hdc, "by Huke", Rect { l: PAD + 2, t: 48, r: 160, b: 68 }, DT_LEFT | DT_VCENTER, COL_CYAN);
 
         SelectObject(hdc, f_sub);
-        draw_str(hdc, "F10 / Esc", Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, DT_CENTER | DT_VCENTER, COL_TEXT);
+        draw_str(hdc, &format!("{hk_label} / Esc"), Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, DT_CENTER | DT_VCENTER, COL_TEXT);
 
         SelectObject(hdc, f_label);
         draw_str(hdc, "×", close_rect(), DT_CENTER | DT_VCENTER, if hover_close { COL_TEXT } else { COL_MUTED });
@@ -707,6 +797,11 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
                 COL_CYAN,
             );
         }
+
+        SelectObject(hdc, f_label);
+        draw_str(hdc, "Menu Hotkey", Rect { l: PAD, t: HK_Y, r: 180, b: HK_Y + 26 }, DT_LEFT | DT_VCENTER, COL_TEXT);
+        let htext = if binding_key { "Press key…" } else { &hk_label };
+        draw_str(hdc, htext, hk_rect(), DT_CENTER | DT_VCENTER, if binding_key { COL_PINK } else { COL_CYAN });
 
         SelectObject(hdc, f_btn);
         for (i, label) in BUTTONS.iter().enumerate() {
