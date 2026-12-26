@@ -18,8 +18,9 @@ const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
-const WM_SETCURSOR: u32 = 0x0020;
-const IDC_ARROW: usize = 32512;
+#[repr(C)] struct Point { x: i32, y: i32 }
+const CUR_S: i32 = 16;
+const CUR_PITCH: usize = 256;
 const VK_F10: usize = 0x79;
 const VK_ESCAPE: usize = 0x1B;
 
@@ -78,9 +79,9 @@ const IID_ID3D12_FENCE: [u8; 16] = [
 #[cfg_attr(windows, link(name = "user32"))]
 unsafe extern "system" {
     fn CallWindowProcW(prev: usize, h: Hwnd, msg: u32, wp: usize, lp: isize) -> isize;
-    fn ShowCursor(show: i32) -> i32;
-    fn LoadCursorW(inst: *mut c_void, name: usize) -> *mut c_void;
-    fn SetCursor(cur: *mut c_void) -> *mut c_void;
+
+    fn GetCursorPos(pt: *mut Point) -> i32;
+    fn ScreenToClient(h: Hwnd, pt: *mut Point) -> i32;
 }
 #[cfg_attr(windows, link(name = "kernel32"))]
 unsafe extern "system" {
@@ -234,10 +235,14 @@ struct Renderer {
     rtv_heap: *mut c_void,
     rtv_inc: usize,
     srv_heap: *mut c_void,
+    srv_inc: usize,
     root_sig: *mut c_void,
     pso: *mut c_void,
     tex: *mut c_void,
     upload: *mut c_void,
+    cur_tex: *mut c_void,
+    cur_upload: *mut c_void,
+    cur_uploaded: bool,
     fence: *mut c_void,
     fence_val: u64,
     fence_evt: *mut c_void,
@@ -325,7 +330,8 @@ impl Renderer {
         let rtv_inc = unsafe { inc_fn(device, 2) } as usize;
 
         let mut srv_heap = std::ptr::null_mut();
-        let srv_desc = DescHeapDesc { ty: 0, num: 1, flags: 1, node_mask: 0 };
+        let srv_desc = DescHeapDesc { ty: 0, num: 2, flags: 1, node_mask: 0 };
+        let srv_inc = unsafe { inc_fn(device, 0) } as usize;
         if unsafe { create_heap(device, &srv_desc, IID_ID3D12_DESC_HEAP.as_ptr(), &mut srv_heap) } < 0 {
             log::info("d3d12: SRV heap failed");
             return None;
@@ -431,7 +437,18 @@ impl Renderer {
 
         let create_srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, usize) =
             unsafe { std::mem::transmute(*vtbl(device).add(18)) };
-        let srv_cpu = unsafe { cpu_handle_start(srv_heap) }; unsafe { create_srv(device, tex, std::ptr::null(), srv_cpu) };
+        let srv_cpu = unsafe { cpu_handle_start(srv_heap) };
+        unsafe { create_srv(device, tex, std::ptr::null(), srv_cpu) };
+
+        let cur_rd = ResDesc { dim: 3, align: 0, width: CUR_S as u64, height: CUR_S as u32, depth: 1, mips: 1, fmt: 28, sample_count: 1, sample_qual: 0, layout: 0, flags: 0 };
+        let mut cur_tex = std::ptr::null_mut();
+        let _ = unsafe { create_res(device, &tex_hp, 0, &cur_rd, 0x80, std::ptr::null(), IID_ID3D12_RESOURCE.as_ptr(), &mut cur_tex) };
+        let cup_rd = ResDesc { dim: 1, align: 0, width: (CUR_PITCH * CUR_S as usize) as u64, height: 1, depth: 1, mips: 1, fmt: 0, sample_count: 1, sample_qual: 0, layout: 1, flags: 0 };
+        let mut cur_upload = std::ptr::null_mut();
+        let _ = unsafe { create_res(device, &up_hp, 0, &cup_rd, 0x0AC3, std::ptr::null(), IID_ID3D12_RESOURCE.as_ptr(), &mut cur_upload) };
+        if !cur_tex.is_null() {
+            unsafe { create_srv(device, cur_tex, std::ptr::null(), srv_cpu + srv_inc) };
+        }
         let create_fence: unsafe extern "system" fn(*mut c_void, u64, u32, *const u8, *mut *mut c_void) -> i32 =
             unsafe { std::mem::transmute(*vtbl(device).add(36)) };
         let mut fence = std::ptr::null_mut();
@@ -444,7 +461,7 @@ impl Renderer {
         let fence_evt = unsafe { CreateEventW(std::ptr::null_mut(), 0, 0, std::ptr::null()) };
 
         let mut r = Renderer {
-            device, alloc, list, rtv_heap, rtv_inc, srv_heap, root_sig, pso, tex, upload,
+            device, alloc, list, rtv_heap, rtv_inc, srv_heap, srv_inc, root_sig, pso, tex, upload, cur_tex, cur_upload, cur_uploaded: false,
             fence, fence_val: 0, fence_evt, backbufs: Vec::new(),
         };
         unsafe { r.init_backbufs(sc, buf_count) };
@@ -546,6 +563,73 @@ impl Renderer {
             set_c(self.list, 0, 4, ndc.as_ptr(), 0);
             set_topo(self.list, 5); // TRIANGLESTRIP
             draw(self.list, 4, 1, 0, 0);
+            if !self.cur_tex.is_null() && !self.cur_upload.is_null() {
+                if !self.cur_uploaded {
+                    const SHAPE: [&[u8]; 16] = [
+                        b"X...............",
+                        b"XX..............",
+                        b"XOX.............",
+                        b"XOOX............",
+                        b"XOOOX...........",
+                        b"XOOOOX..........",
+                        b"XOOOOOX.........",
+                        b"XOOOOOOX........",
+                        b"XOOOOOOOX.......",
+                        b"XOOOOOOOOX......",
+                        b"XOOOOOXXXXX.....",
+                        b"XOOXOOX.........",
+                        b"XOX.XOOX........",
+                        b"XX...XOOX.......",
+                        b"X.....XOOX......",
+                        b".......XX.......",
+                    ];
+                    let map_fn: unsafe extern "system" fn(*mut c_void, u32, *const c_void, *mut *mut c_void) -> i32 =
+                        std::mem::transmute(*vtbl(self.cur_upload).add(8));
+                    let unmap_fn: unsafe extern "system" fn(*mut c_void, u32, *const c_void) =
+                        std::mem::transmute(*vtbl(self.cur_upload).add(9));
+                    let mut ptr = std::ptr::null_mut();
+                    if map_fn(self.cur_upload, 0, std::ptr::null(), &mut ptr) >= 0 && !ptr.is_null() {
+                        for (y, row) in SHAPE.iter().enumerate() {
+                            for (x, &ch) in row.iter().enumerate() {
+                                let px: [u8; 4] = match ch {
+                                    b'O' => [255, 255, 255, 255],
+                                    b'X' => [18, 20, 26, 255],
+                                    _ => [0, 0, 0, 0],
+                                };
+                                std::ptr::copy_nonoverlapping(px.as_ptr(), (ptr as *mut u8).add(y * CUR_PITCH + x * 4), 4);
+                            }
+                        }
+                        unmap_fn(self.cur_upload, 0, std::ptr::null());
+                        let c_to_copy = ResBarrier { ty: 0, flags: 0, res: self.cur_tex, sub: 0xFFFF_FFFF, before: 0x80, after: 0x400 };
+                        let c_to_ps = ResBarrier { ty: 0, flags: 0, res: self.cur_tex, sub: 0xFFFF_FFFF, before: 0x400, after: 0x80 };
+                        let c_dst = TexCopyLoc { res: self.cur_tex, ty: 0, payload: [0; 4] };
+                        let mut c_pay = [0u8; 32];
+                        c_pay[8..12].copy_from_slice(&28u32.to_le_bytes());
+                        c_pay[12..16].copy_from_slice(&(CUR_S as u32).to_le_bytes());
+                        c_pay[16..20].copy_from_slice(&(CUR_S as u32).to_le_bytes());
+                        c_pay[20..24].copy_from_slice(&1u32.to_le_bytes());
+                        c_pay[24..28].copy_from_slice(&(CUR_PITCH as u32).to_le_bytes());
+                        let c_src = TexCopyLoc { res: self.cur_upload, ty: 1, payload: std::mem::transmute(c_pay) };
+                        barrier(self.list, 1, &c_to_copy);
+                        copy_tex(self.list, &c_dst, 0, 0, 0, &c_src, std::ptr::null());
+                        barrier(self.list, 1, &c_to_ps);
+                        self.cur_uploaded = true;
+                    }
+                }
+                let hwnd = GAME_HWND.load(Ordering::Acquire) as Hwnd;
+                let mut pt = Point { x: 0, y: 0 };
+                if !hwnd.is_null() && GetCursorPos(&mut pt) != 0 && ScreenToClient(hwnd, &mut pt) != 0 {
+                    let cur_ndc = [
+                        (pt.x as f32 / vw) * 2.0 - 1.0,
+                        1.0 - (pt.y as f32 / vh) * 2.0,
+                        (CUR_S as f32 / vw) * 2.0,
+                        -(CUR_S as f32 / vh) * 2.0,
+                    ];
+                    set_tbl(self.list, 1, gpu_handle_start(self.srv_heap) + self.srv_inc as u64);
+                    set_c(self.list, 0, 4, cur_ndc.as_ptr(), 0);
+                    draw(self.list, 4, 1, 0, 0);
+                }
+            }
             barrier(self.list, 1, &to_present);
             if close_list(self.list) >= 0 {
                 let cmd = self.list;
@@ -562,23 +646,15 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN if wp == VK_F10 && (lp & (1 << 30)) == 0 => {
             ui::toggle(vw, vh);
-            let vis = ui::is_visible();
-            unsafe { ShowCursor(if vis { 1 } else { 0 }) };
             // Do not swallow F10 so LMB's menu opens and closes right alongside ViceWide.
         }
         WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => {
-            unsafe { ShowCursor(0) };
             // Let Esc pass through so LMB's menu closes too.
-        }
-        WM_SETCURSOR if ui::is_visible() => {
-            unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW)) };
-            return 1;
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if ui::is_visible() => {
             let mx = (lp & 0xFFFF) as i16 as i32;
             let my = ((lp >> 16) & 0xFFFF) as i16 as i32;
             if ui::on_mouse_down(mx, my) {
-                if !ui::is_visible() { unsafe { ShowCursor(0) }; }
                 return 0;
             }
         }
