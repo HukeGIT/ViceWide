@@ -823,7 +823,7 @@ const CAM_VIEW_STATE_FN: usize = 0x05073C20;
 const FOV_CLAMP_MIN: usize = 0x05FC6ED8; // 1.0f
 const FOV_CLAMP_MAX: usize = 0x0616C900; // 130.0f
 
-fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64) -> Vec<u8> {
+fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f64) -> Vec<u8> {
     let c = PUBLISH_FOV_CAVE;
     let mut b = Vec::new();
     let patch32 = |buf: &mut Vec<u8>, disp_at: usize, target: usize| {
@@ -894,6 +894,15 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64) -> Vec<u8> {
     b.extend(hex("c5fa5f05"));       // vmaxss xmm0, xmm0, [1.0f]
     b.extend(rel(FOV_CLAMP_MIN, c + b.len() + 4));
     b.extend(hex("c5fa114150"));     // vmovss [rcx+0x50], xmm0
+    // Apply vehicle camera Z height offset when in 3rd-person vehicle
+    b.extend(hex("807c244c00"));     // cmp byte [rsp+0x4c], 0
+    let je_noh = b.len(); b.extend(hex("7400"));
+    b.extend(hex("c5fa104138"));     // vmovss xmm0, [rcx+0x38]
+    b.extend(hex("c5fa5805"));       // vaddss xmm0, xmm0, [veh_height]
+    let vh_disp_at = b.len(); b.extend([0; 4]);
+    b.extend(hex("c5fa114138"));     // vmovss [rcx+0x38], xmm0
+    let noh = b.len();
+    b[je_noh + 1] = (noh - (je_noh + 2)) as u8;
 
     let skip = b.len();
     for j in [jz_dir, jne_dir, jne_f1, jne_f2, jz_vs, jne_skip] {
@@ -924,11 +933,14 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64) -> Vec<u8> {
     let veh_data = b.len();
     b[veh_disp_at..veh_disp_at + 4].copy_from_slice(&rel(c + veh_data, c + veh_disp_at + 4));
     b.extend(f32b(veh_scale));
+    let vh_data = b.len();
+    b[vh_disp_at..vh_disp_at + 4].copy_from_slice(&rel(c + vh_data, c + vh_disp_at + 4));
+    b.extend(f32b(veh_height));
     assert!(c + b.len() <= DEVICE_SLOT, "gameplay_fov_cave ran into DEVICE_SLOT");
     b
 }
 
-fn gameplay_fov(tp_scale: f64, fp_scale: f64, veh_scale: f64, read: Read) -> Option<Vec<Patch>> {
+fn gameplay_fov(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f64, read: Read) -> Option<Vec<Patch>> {
     let guard = hex("488d8c24d0010000");
     let orig_call = hex("e88b512e00");
     let vs_guard = hex("4883ec28e8a7000000");
@@ -940,7 +952,7 @@ fn gameplay_fov(tp_scale: f64, fp_scale: f64, veh_scale: f64, read: Read) -> Opt
     }
     let mut new_call = vec![0xe8];
     new_call.extend(rel(PUBLISH_FOV_CAVE, PUBLISH_FOV_CALL + 5));
-    let cave = gameplay_fov_cave(tp_scale, fp_scale, veh_scale);
+    let cave = gameplay_fov_cave(tp_scale, fp_scale, veh_scale, veh_height);
     Some(vec![
         (PUBLISH_FOV_CAVE, vec![0; cave.len()], cave),
         (PUBLISH_FOV_CALL, orig_call, new_call),
@@ -1025,8 +1037,10 @@ pub fn patch_list(o: &Options, read: Read) -> Result<Vec<Patch>, Vec<usize>> {
         p.extend(fov(scale, read).ok_or_else(Vec::new)?);
     }
     if o.tp_fov.is_some() || o.fp_fov.is_some()
-        || o.veh_fov.is_some() || o.veh_fov.is_some() {
-        p.extend(gameplay_fov(o.tp_fov.unwrap_or(1.0), o.fp_fov.unwrap_or(1.0), o.veh_fov.unwrap_or(1.0), read).ok_or_else(Vec::new)?);
+        || o.veh_fov.is_some()
+        || o.veh_height.is_some() || o.veh_fov.is_some()
+        || o.veh_height.is_some() {
+        p.extend(gameplay_fov(o.tp_fov.unwrap_or(1.0), o.fp_fov.unwrap_or(1.0), o.veh_fov.unwrap_or(1.0), o.veh_height.unwrap_or(0.0), read).ok_or_else(Vec::new)?);
     }
     if o.disable_upscaling != DisableUpscaling::Off {
         let scale_patches = full_render_scale(read).ok_or_else(|| vec![0x28f1e78])?;
@@ -1139,6 +1153,7 @@ pub fn wanted(o: &Options) -> bool {
         || o.tp_fov.is_some()
         || o.fp_fov.is_some()
         || o.veh_fov.is_some()
+        || o.veh_height.is_some()
         || o.disable_upscaling != DisableUpscaling::Off
         || o.safezone_min_x.is_some()
         || o.safezone_min_y.is_some()
@@ -1246,7 +1261,7 @@ pub fn memory_patcher(o: Options) {
                         }
                     }
                     if !list.iter().any(|(at, _, _)| *at == PUBLISH_FOV_CAVE) {
-                        match gameplay_fov(1.0, 1.0, 1.0, &read) {
+                        match gameplay_fov(1.0, 1.0, 1.0, 0.0, &read) {
                             Some(gp) if differing(&gp, &read).is_empty() => list.extend(gp),
                             _ => crate::log::info("gameplay FOV cave skipped (signature mismatch)"),
                         }
@@ -1270,10 +1285,11 @@ pub fn memory_patcher(o: Options) {
                     }
                     let cs_addr = list.iter().any(|(at, _, _)| *at == CAVE2).then_some(base + CAVE2 + 21);
                     let gp_len = list.iter().find(|(at, _, _)| *at == PUBLISH_FOV_CAVE).map(|(_, _, b)| b.len());
-                    let tp_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 12);
-                    let fp_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 8);
-                    let veh_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 4);
-                    crate::live::register_fov_addrs(cs_addr, tp_addr, fp_addr, veh_addr);
+                    let tp_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 16);
+                    let fp_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 12);
+                    let veh_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 8);
+                    let vh_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 4);
+                    crate::live::register_fov_addrs(cs_addr, tp_addr, fp_addr, veh_addr, vh_addr);
                     crate::log::info(&format!("patched the game in memory at {base:#x} ({} patches)", list.len()));
                     return;
                 }
