@@ -13,8 +13,8 @@ use crate::options;
 use crate::sys::{wide, Hwnd, Msg, MonitorInfo, Rect};
 
 const W: i32 = 360;
-const H: i32 = 432;
-const HEADER_H: i32 = 48;
+const H: i32 = 440;
+const HEADER_H: i32 = 56;
 const PAD: i32 = 16;
 const SLIDER_H: i32 = 42;
 const SLIDER_Y0: i32 = HEADER_H + 10;
@@ -26,6 +26,7 @@ const WS_POPUP: u32 = 0x8000_0000;
 const WS_EX_TOPMOST: u32 = 0x0000_0008;
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const WS_EX_LAYERED: u32 = 0x0008_0000;
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const LWA_ALPHA: u32 = 0x02;
 
 const SW_HIDE: i32 = 0;
@@ -39,6 +40,8 @@ const PM_REMOVE: u32 = 1;
 const WM_DESTROY: u32 = 0x0002;
 const WM_PAINT: u32 = 0x000F;
 const WM_ERASEBKGND: u32 = 0x0014;
+const WM_MOUSEACTIVATE: u32 = 0x0021;
+const MA_NOACTIVATE: isize = 3;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
@@ -46,8 +49,6 @@ const WM_CAPTURECHANGED: u32 = 0x0215;
 
 const VK_F10: i32 = 0x79;
 const VK_ESCAPE: i32 = 0x1B;
-const CF_UNICODETEXT: u32 = 13;
-const GMEM_MOVEABLE: u32 = 0x0002;
 
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 const DWMWCP_ROUND: u32 = 2;
@@ -131,10 +132,6 @@ unsafe extern "system" {
     fn LoadCursorW(inst: *mut c_void, name: usize) -> *mut c_void;
     fn DrawTextW(hdc: *mut c_void, s: *const u16, n: i32, r: *mut Rect, fmt: u32) -> i32;
     fn FillRect(hdc: *mut c_void, r: *const Rect, br: *mut c_void) -> i32;
-    fn OpenClipboard(owner: Hwnd) -> i32;
-    fn CloseClipboard() -> i32;
-    fn EmptyClipboard() -> i32;
-    fn SetClipboardData(fmt: u32, mem: *mut c_void) -> *mut c_void;
 }
 
 #[cfg_attr(windows, link(name = "gdi32"))]
@@ -155,13 +152,6 @@ unsafe extern "system" {
         h: i32, w: i32, esc: i32, ori: i32, weight: i32, italic: u32, ul: u32, strike: u32,
         charset: u32, out_prec: u32, clip_prec: u32, qual: u32, pitch: u32, face: *const u16,
     ) -> *mut c_void;
-}
-
-#[cfg_attr(windows, link(name = "kernel32"))]
-unsafe extern "system" {
-    fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
-    fn GlobalLock(mem: *mut c_void) -> *mut c_void;
-    fn GlobalUnlock(mem: *mut c_void) -> i32;
 }
 
 #[cfg_attr(windows, link(name = "dwmapi"))]
@@ -187,7 +177,7 @@ const SLIDERS: [SliderDef; 6] = [
     SliderDef { label: "HUD Scale",        min: 0.80, max: 2.00, default: 1.00, restart: true },
 ];
 
-const BUTTONS: [&str; 4] = ["Reload INI", "Save to INI", "Reset", "Copy Diag"];
+const BUTTONS: [&str; 3] = ["Reload", "Save", "Reset"];
 
 struct UiState {
     values: [f32; 6],
@@ -250,33 +240,9 @@ fn save_all(st: &mut UiState) {
         ("menu_y", st.win_y.to_string()),
     ];
     match options::save_keys(&pairs) {
-        Ok(()) => st.status = "Saved to vicewide.ini".to_string(),
+        Ok(()) => { log::info("overlay: saved settings"); st.status = "Saved".to_string(); },
         Err(e) => st.status = format!("Save failed: {e}"),
     }
-}
-
-fn copy_to_clipboard(text: &str) -> bool {
-    let utf16 = wide(text);
-    let bytes = utf16.len() * 2;
-    unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
-            return false;
-        }
-        EmptyClipboard();
-        let mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if mem.is_null() {
-            CloseClipboard();
-            return false;
-        }
-        let ptr = GlobalLock(mem) as *mut u16;
-        if !ptr.is_null() {
-            std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
-            GlobalUnlock(mem);
-            SetClipboardData(CF_UNICODETEXT, mem);
-        }
-        CloseClipboard();
-    }
-    true
 }
 
 fn slider_track_rect(i: usize) -> Rect {
@@ -286,7 +252,7 @@ fn slider_track_rect(i: usize) -> Rect {
 
 fn btn_rect(i: usize) -> Rect {
     let total_w = W - 2 * PAD;
-    let bw = (total_w - 3 * BTN_GAP) / 4;
+    let bw = (total_w - 2 * BTN_GAP) / 3;
     let l = PAD + (i as i32) * (bw + BTN_GAP);
     Rect { l, t: BTN_Y, r: l + bw, b: BTN_Y + BTN_H }
 }
@@ -385,9 +351,10 @@ unsafe fn paint(hwnd: Hwnd) {
 
         // Title + subtitle
         let old_f = SelectObject(hdc, f_title);
-        draw_str(hdc, "ViceWide", Rect { l: PAD, t: 8, r: 160, b: 34 }, DT_LEFT | DT_VCENTER, COL_TEXT);
+        draw_str(hdc, "ViceWide", Rect { l: PAD, t: 7, r: 200, b: 31 }, DT_LEFT | DT_VCENTER, COL_TEXT);
         SelectObject(hdc, f_sub);
-        draw_str(hdc, "by Huke  •  F10 / Esc", Rect { l: 108, t: 11, r: W - 44, b: 34 }, DT_LEFT | DT_VCENTER, COL_MUTED);
+        draw_str(hdc, "by Huke", Rect { l: PAD, t: 30, r: 160, b: 48 }, DT_LEFT | DT_VCENTER, COL_MUTED);
+        draw_str(hdc, "F10 / Esc", Rect { l: W - 108, t: 12, r: W - 42, b: 38 }, DT_RIGHT | DT_VCENTER, COL_MUTED);
 
         // Close button
         let cr = close_rect();
@@ -483,6 +450,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_MOUSEACTIVATE => MA_NOACTIVATE,
         WM_PAINT => {
             unsafe { paint(hwnd) };
             0
@@ -514,7 +482,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                                 0 => {
                                     load_from_ini(&mut st);
                                     for j in 0..3 { apply_slider_value(j, st.values[j]); }
-                                    st.status = "Reloaded vicewide.ini".to_string();
+                                    log::info("overlay: reloaded settings"); st.status = "Reloaded".to_string();
                                 }
                                 1 => save_clicked = true,
                                 2 => {
@@ -522,15 +490,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -
                                         st.values[j] = d.default;
                                         apply_slider_value(j, d.default);
                                     }
-                                    st.status = "Reset to defaults (Save to keep)".to_string();
-                                }
-                                3 => {
-                                    let snap = log::snapshot();
-                                    st.status = if copy_to_clipboard(&snap) {
-                                        "Diagnostics copied to clipboard".to_string()
-                                    } else {
-                                        "Clipboard busy; try again".to_string()
-                                    };
+                                    log::info("overlay: reset settings to defaults"); st.status = "Reset to defaults (Save to keep)".to_string();
                                 }
                                 _ => {}
                             }
@@ -639,7 +599,7 @@ pub fn spawn() {
 
         let title = wide("ViceWide");
         let hwnd = crate::sys::CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
             cls.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
