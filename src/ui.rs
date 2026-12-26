@@ -425,6 +425,7 @@ pub fn toggle(vw: i32, vh: i32) {
 
 pub fn panel_pos(vw: i32, vh: i32) -> (i32, i32) {
     let mut st = STATE.lock().unwrap();
+    if !st.visible { return (16, 16); }
     let cx = st.pos_x.clamp(0, (vw - UI_W).max(0));
     let cy = st.pos_y.clamp(0, (vh - UI_H).max(0));
     st.pos_x = cx;
