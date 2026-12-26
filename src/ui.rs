@@ -1,6 +1,5 @@
-//! Pure offscreen UI state and RGBA renderer for the in-game D3D12 overlay.
-//! Renders the 360x440 frosted dark panel into a BGRA/RGBA byte buffer using a GDI
-//! DIBSection only when dirty (0% CPU while idle).
+//! Pure offscreen UI state and GTA VI / Vice City themed RGBA renderer
+//! for the in-game D3D12 overlay (zero external assets, zero idle GPU cost).
 #![allow(unsafe_code, non_snake_case)]
 
 use std::ffi::c_void;
@@ -11,15 +10,15 @@ use crate::log;
 use crate::options;
 use crate::sys::{wide, Rect};
 
-pub const UI_W: i32 = 360;
-pub const UI_H: i32 = 440;
-const HEADER_H: i32 = 56;
-const PAD: i32 = 16;
-const SLIDER_H: i32 = 42;
-const SLIDER_Y0: i32 = HEADER_H + 10;
-const BTN_Y: i32 = SLIDER_Y0 + 6 * SLIDER_H + 14;
-const BTN_H: i32 = 30;
-const BTN_GAP: i32 = 8;
+pub const UI_W: i32 = 380;
+pub const UI_H: i32 = 472;
+const HEADER_H: i32 = 84;
+const PAD: i32 = 18;
+const SLIDER_H: i32 = 44;
+const SLIDER_Y0: i32 = HEADER_H + 14;
+const BTN_Y: i32 = SLIDER_Y0 + 6 * SLIDER_H + 12;
+const BTN_H: i32 = 32;
+const BTN_GAP: i32 = 10;
 
 const TRANSPARENT: i32 = 1;
 const DT_LEFT: u32 = 0x0000;
@@ -31,68 +30,44 @@ const DT_SINGLELINE: u32 = 0x0020;
 const FW_NORMAL: i32 = 400;
 const FW_SEMIBOLD: i32 = 600;
 const FW_BOLD: i32 = 700;
+const FW_EXTRABOLD: i32 = 800;
 const CLEARTYPE_QUALITY: u32 = 5;
 const DEFAULT_CHARSET: u32 = 1;
 const BI_RGB: u32 = 0;
 
 // GDI COLORREF is 0x00BBGGRR
-const COL_BG: u32 = 0x0022_1C1A;
-const COL_HEADER: u32 = 0x002B_2320;
-const COL_BORDER: u32 = 0x0046_3B36;
-const COL_TRACK: u32 = 0x003B_322E;
-const COL_ACCENT: u32 = 0x00F2_A65A;
-const COL_ACCENT_HOV: u32 = 0x00FF_BA75;
-const COL_BTN: u32 = 0x0035_2D29;
-const COL_BTN_HOV: u32 = 0x0048_3D37;
-const COL_TEXT: u32 = 0x00F5_F2EE;
-const COL_MUTED: u32 = 0x00A6_9E96;
-const COL_TAG: u32 = 0x0078_B4F5;
+const COL_TEXT: u32 = 0x00FF_F9FA;
+const COL_MUTED: u32 = 0x00C8_B2C4;
+const COL_CYAN: u32 = 0x00F6_F936;      // #36F9F6
+const COL_PINK: u32 = 0x009E_4DFF;      // #FF4D9E
+const COL_CORAL: u32 = 0x0066_9BFF;     // #FF9B66
+const COL_BTN: u32 = 0x002C_1D24;       // #241D2C
+const COL_BTN_HOV: u32 = 0x0040_2A35;   // #352A40
+const COL_BORDER: u32 = 0x0052_3646;    // #463652
 
 #[repr(C)]
 struct BitmapInfoHeader {
-    biSize: u32,
-    biWidth: i32,
-    biHeight: i32,
-    biPlanes: u16,
-    biBitCount: u16,
-    biCompression: u32,
-    biSizeImage: u32,
-    biXPelsPerMeter: i32,
-    biYPelsPerMeter: i32,
-    biClrUsed: u32,
-    biClrImportant: u32,
+    biSize: u32, biWidth: i32, biHeight: i32, biPlanes: u16, biBitCount: u16,
+    biCompression: u32, biSizeImage: u32, biXPelsPerMeter: i32, biYPelsPerMeter: i32,
+    biClrUsed: u32, biClrImportant: u32,
 }
-
 #[repr(C)]
-struct BitmapInfo {
-    bmiHeader: BitmapInfoHeader,
-    bmiColors: [u32; 1],
-}
+struct BitmapInfo { bmiHeader: BitmapInfoHeader, bmiColors: [u32; 1] }
 
 #[cfg_attr(windows, link(name = "user32"))]
 unsafe extern "system" {
     fn DrawTextW(hdc: *mut c_void, s: *const u16, n: i32, r: *mut Rect, fmt: u32) -> i32;
-    fn FillRect(hdc: *mut c_void, r: *const Rect, br: *mut c_void) -> i32;
 }
-
 #[cfg_attr(windows, link(name = "gdi32"))]
 unsafe extern "system" {
     fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
     fn CreateDIBSection(
-        hdc: *mut c_void,
-        bmi: *const BitmapInfo,
-        usage: u32,
-        bits: *mut *mut c_void,
-        sec: *mut c_void,
-        off: u32,
+        hdc: *mut c_void, bmi: *const BitmapInfo, usage: u32,
+        bits: *mut *mut c_void, sec: *mut c_void, off: u32,
     ) -> *mut c_void;
     fn DeleteDC(hdc: *mut c_void) -> i32;
     fn DeleteObject(obj: *mut c_void) -> i32;
     fn SelectObject(hdc: *mut c_void, obj: *mut c_void) -> *mut c_void;
-    fn CreateSolidBrush(col: u32) -> *mut c_void;
-    fn CreatePen(style: i32, width: i32, col: u32) -> *mut c_void;
-    fn RoundRect(hdc: *mut c_void, l: i32, t: i32, r: i32, b: i32, rw: i32, rh: i32) -> i32;
-    fn Ellipse(hdc: *mut c_void, l: i32, t: i32, r: i32, b: i32) -> i32;
     fn SetBkMode(hdc: *mut c_void, mode: i32) -> i32;
     fn SetTextColor(hdc: *mut c_void, col: u32) -> u32;
     fn GdiFlush() -> i32;
@@ -204,7 +179,7 @@ fn apply_slider_value(i: usize, v: f32) {
 }
 
 fn slider_track_rect(i: usize) -> Rect {
-    let y = SLIDER_Y0 + (i as i32) * SLIDER_H + 24;
+    let y = SLIDER_Y0 + (i as i32) * SLIDER_H + 26;
     Rect { l: PAD, t: y, r: UI_W - PAD, b: y + 6 }
 }
 
@@ -216,7 +191,7 @@ fn btn_rect(i: usize) -> Rect {
 }
 
 fn close_rect() -> Rect {
-    Rect { l: UI_W - 36, t: 14, r: UI_W - 10, b: 40 }
+    Rect { l: UI_W - 36, t: 12, r: UI_W - 12, b: 36 }
 }
 
 fn in_rect(x: i32, y: i32, r: Rect) -> bool {
@@ -372,6 +347,278 @@ pub fn on_mouse_up() -> bool {
     consumed
 }
 
+// --- Procedural pixel helpers (write directly into BGRA top-down DIB) ---
+
+#[inline]
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+#[inline]
+fn lerp_rgb(c0: (f32, f32, f32), c1: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
+    let k = t.clamp(0.0, 1.0);
+    (lerp(c0.0, c1.0, k), lerp(c0.1, c1.1, k), lerp(c0.2, c1.2, k))
+}
+
+#[inline]
+fn put_px(buf: &mut [u8], x: i32, y: i32, r: f32, g: f32, b: f32) {
+    if x < 0 || y < 0 || x >= UI_W || y >= UI_H { return; }
+    let idx = ((y * UI_W + x) as usize) * 4;
+    buf[idx] = b.clamp(0.0, 255.0) as u8;
+    buf[idx + 1] = g.clamp(0.0, 255.0) as u8;
+    buf[idx + 2] = r.clamp(0.0, 255.0) as u8;
+    buf[idx + 3] = 255;
+}
+
+#[inline]
+fn blend_px(buf: &mut [u8], x: i32, y: i32, r: f32, g: f32, b: f32, a: f32) {
+    if x < 0 || y < 0 || x >= UI_W || y >= UI_H || a <= 0.0 { return; }
+    let k = a.clamp(0.0, 1.0);
+    let idx = ((y * UI_W + x) as usize) * 4;
+    buf[idx] = (buf[idx] as f32 * (1.0 - k) + b * k).clamp(0.0, 255.0) as u8;
+    buf[idx + 1] = (buf[idx + 1] as f32 * (1.0 - k) + g * k).clamp(0.0, 255.0) as u8;
+    buf[idx + 2] = (buf[idx + 2] as f32 * (1.0 - k) + r * k).clamp(0.0, 255.0) as u8;
+}
+
+fn fill_round_rect(buf: &mut [u8], r: Rect, rad: f32, c: (f32, f32, f32), alpha: f32) {
+    let w = (r.r - r.l) as f32;
+    let h = (r.b - r.t) as f32;
+    let cx = r.l as f32 + w * 0.5;
+    let cy = r.t as f32 + h * 0.5;
+    let hx = w * 0.5 - rad;
+    let hy = h * 0.5 - rad;
+    for y in r.t..r.b {
+        for x in r.l..r.r {
+            let px = (x as f32 + 0.5 - cx).abs() - hx;
+            let py = (y as f32 + 0.5 - cy).abs() - hy;
+            let dx = px.max(0.0);
+            let dy = py.max(0.0);
+            let d = (dx * dx + dy * dy).sqrt() + px.max(py).min(0.0) - rad;
+            if d < 0.7 {
+                let cov = (0.7 - d).clamp(0.0, 1.0);
+                blend_px(buf, x, y, c.0, c.1, c.2, alpha * cov);
+            }
+        }
+    }
+}
+
+fn stroke_round_rect(buf: &mut [u8], r: Rect, rad: f32, c: (f32, f32, f32), alpha: f32) {
+    let w = (r.r - r.l) as f32;
+    let h = (r.b - r.t) as f32;
+    let cx = r.l as f32 + w * 0.5;
+    let cy = r.t as f32 + h * 0.5;
+    let hx = w * 0.5 - rad;
+    let hy = h * 0.5 - rad;
+    for y in r.t..r.b {
+        for x in r.l..r.r {
+            let px = (x as f32 + 0.5 - cx).abs() - hx;
+            let py = (y as f32 + 0.5 - cy).abs() - hy;
+            let dx = px.max(0.0);
+            let dy = py.max(0.0);
+            let d = (dx * dx + dy * dy).sqrt() + px.max(py).min(0.0) - rad;
+            if d.abs() < 1.0 {
+                let cov = (1.0 - d.abs()).clamp(0.0, 1.0);
+                blend_px(buf, x, y, c.0, c.1, c.2, alpha * cov);
+            }
+        }
+    }
+}
+
+fn draw_palm(buf: &mut [u8], bx: f32, by: f32, scale: f32, lean: f32) {
+    let col = (16.0, 10.0, 24.0);
+    // Curved trunk
+    let steps = 42;
+    let mut tx = bx;
+    let mut ty = by;
+    for s in 0..=steps {
+        let t = s as f32 / steps as f32;
+        tx = bx + lean * t * t * scale;
+        ty = by - 58.0 * t * scale;
+        let thick = lerp(4.2, 1.4, t) * scale;
+        for dy in -4..=4 {
+            for dx in -5..=5 {
+                let d = ((dx * dx + dy * dy) as f32).sqrt();
+                if d <= thick {
+                    blend_px(buf, (tx + dx as f32) as i32, (ty + dy as f32) as i32, col.0, col.1, col.2, 0.94);
+                }
+            }
+        }
+    }
+    // 7 sweeping fronds
+    let fronds: [(f32, f32, f32); 7] = [
+        (-2.7, 26.0, 14.0), (-2.1, 32.0, 12.0), (-1.45, 24.0, 10.0),
+        (-0.85, 26.0, 12.0), (-0.3, 30.0, 14.0), (0.25, 24.0, 16.0),
+        (2.85, 22.0, 16.0),
+    ];
+    for (ang, len, droop) in fronds {
+        for s in 0..=30 {
+            let t = s as f32 / 30.0;
+            let fx = tx + ang.cos() * len * t * scale;
+            let fy = ty + ang.sin() * len * t * scale * 0.55 + droop * t * t * scale;
+            let w = (1.0 - t * 0.72) * 3.2 * scale;
+            for dy in -3..=3 {
+                for dx in -3..=3 {
+                    if ((dx * dx + dy * dy) as f32).sqrt() <= w {
+                        blend_px(buf, (fx + dx as f32) as i32, (fy + dy as f32) as i32, col.0, col.1, col.2, 0.92);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn paint_vice_bg(buf: &mut [u8], values: &[f32; 6], hover_btn: Option<usize>, hover_close: bool) {
+    // 1. Body dark glass gradient (#16111F -> #100E18)
+    for y in HEADER_H..UI_H {
+        let t = (y - HEADER_H) as f32 / (UI_H - HEADER_H) as f32;
+        let c = lerp_rgb((24.0, 17.0, 34.0), (14.0, 13.0, 22.0), t);
+        for x in 0..UI_W {
+            put_px(buf, x, y, c.0, c.1, c.2);
+        }
+    }
+    // Subtle magenta ambient glow near top of body
+    for y in HEADER_H..(HEADER_H + 60) {
+        let fy = 1.0 - (y - HEADER_H) as f32 / 60.0;
+        for x in 0..UI_W {
+            let fx = 1.0 - ((x as f32 / UI_W as f32) - 0.65).abs() * 1.4;
+            if fx > 0.0 {
+                blend_px(buf, x, y, 255.0, 46.0, 148.0, fy * fy * fx * 0.14);
+            }
+        }
+    }
+
+    // 2. Vice City sunset header banner
+    for y in 0..HEADER_H {
+        let ty = y as f32 / HEADER_H as f32;
+        let top_c = lerp_rgb((24.0, 15.0, 46.0), (138.0, 26.0, 108.0), (ty * 1.35).min(1.0));
+        let bot_c = lerp_rgb((138.0, 26.0, 108.0), (255.0, 108.0, 74.0), ((ty - 0.35) / 0.65).clamp(0.0, 1.0));
+        for x in 0..UI_W {
+            let tx = x as f32 / UI_W as f32;
+            let glow = (tx * 0.95).clamp(0.0, 1.0);
+            let c = lerp_rgb(top_c, bot_c, glow * ty.sqrt());
+            put_px(buf, x, y, c.0, c.1, c.2);
+        }
+    }
+
+    // 3. Sliced Outrun sunset sun behind right side of header
+    let sx = UI_W as f32 - 86.0;
+    let sy = HEADER_H as f32 - 16.0;
+    let sr = 38.0;
+    for y in 0..HEADER_H {
+        // Horizontal retro slice bands on lower half
+        let dy = y as f32 - sy;
+        let cut = dy > 4.0 && ((y % 7 == 0) || (y % 7 == 1 && dy > 14.0));
+        if cut { continue; }
+        for x in (UI_W - 160)..UI_W {
+            let dx = x as f32 - sx;
+            let d = (dx * dx + dy * dy).sqrt();
+            if d < sr + 12.0 {
+                if d < sr {
+                    let st = ((sy + sr - y as f32) / (sr * 2.0)).clamp(0.0, 1.0);
+                    let sc = lerp_rgb((255.0, 62.0, 146.0), (255.0, 224.0, 102.0), st);
+                    let edge = (sr - d).clamp(0.0, 1.0);
+                    blend_px(buf, x, y, sc.0, sc.1, sc.2, 0.92 * edge);
+                } else {
+                    let halo = (1.0 - (d - sr) / 12.0).clamp(0.0, 1.0);
+                    blend_px(buf, x, y, 255.0, 120.0, 130.0, halo * halo * 0.35);
+                }
+            }
+        }
+    }
+
+    // 4. Left-to-right readability vignette behind "ViceWide" text
+    for y in 0..HEADER_H {
+        for x in 0..220 {
+            let k = (1.0 - x as f32 / 220.0).powi(2) * 0.58;
+            blend_px(buf, x, y, 16.0, 10.0, 28.0, k);
+        }
+    }
+
+    // 5. Palm silhouettes on the right edge (drawn inside header only)
+    draw_palm(buf, UI_W as f32 - 36.0, HEADER_H as f32 + 2.0, 0.98, -18.0);
+    draw_palm(buf, UI_W as f32 - 12.0, HEADER_H as f32 + 4.0, 0.72, -14.0);
+    // Clean bottom clip so palms don't spill below header
+    for y in HEADER_H..(HEADER_H + 5) {
+        let t = (y - HEADER_H) as f32 / (UI_H - HEADER_H) as f32;
+        let c = lerp_rgb((24.0, 17.0, 34.0), (14.0, 13.0, 22.0), t);
+        for x in 0..UI_W { put_px(buf, x, y, c.0, c.1, c.2); }
+    }
+
+    // 6. Crisp neon cyan -> hot pink divider bar
+    for x in 0..UI_W {
+        let tx = x as f32 / UI_W as f32;
+        let nc = lerp_rgb((54.0, 249.0, 246.0), (255.0, 77.0, 158.0), tx);
+        put_px(buf, x, HEADER_H - 2, nc.0, nc.1, nc.2);
+        put_px(buf, x, HEADER_H - 1, nc.0 * 0.7, nc.1 * 0.7, nc.2 * 0.7);
+        blend_px(buf, x, HEADER_H, nc.0, nc.1, nc.2, 0.25);
+    }
+
+    // 7. Close button pill
+    let cr = close_rect();
+    fill_round_rect(buf, cr, 6.0, if hover_close { (255.0, 77.0, 158.0) } else { (18.0, 12.0, 28.0) }, if hover_close { 0.85 } else { 0.55 });
+
+    // 8. F10 / Esc subtle pill badge
+    fill_round_rect(buf, Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, 9.0, (18.0, 12.0, 28.0), 0.55);
+    stroke_round_rect(buf, Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, 9.0, (255.0, 255.0, 255.0), 0.16);
+
+    // 9. Neon gradient sliders + white-rimmed knobs + value pills
+    for (i, d) in SLIDERS.iter().enumerate() {
+        let y_lbl = SLIDER_Y0 + (i as i32) * SLIDER_H + 1;
+        // Value pill behind numeric readout
+        fill_round_rect(buf, Rect { l: UI_W - PAD - 48, t: y_lbl, r: UI_W - PAD, b: y_lbl + 20 }, 6.0, (36.0, 26.0, 48.0), 0.90);
+        stroke_round_rect(buf, Rect { l: UI_W - PAD - 48, t: y_lbl, r: UI_W - PAD, b: y_lbl + 20 }, 6.0, (255.0, 77.0, 158.0), 0.28);
+
+        let tr = slider_track_rect(i);
+        fill_round_rect(buf, tr, 3.0, (44.0, 34.0, 56.0), 0.95);
+        let frac = ((values[i] - d.min) / (d.max - d.min)).clamp(0.0, 1.0);
+        let kx = tr.l + (frac * (tr.r - tr.l) as f32).round() as i32;
+        if kx > tr.l + 2 {
+            let fw = (kx - tr.l).max(1) as f32;
+            for y in tr.t..tr.b {
+                for x in tr.l..kx {
+                    let ft = (x - tr.l) as f32 / fw;
+                    let fc = lerp_rgb((54.0, 249.0, 246.0), (255.0, 77.0, 158.0), ft);
+                    blend_px(buf, x, y, fc.0, fc.1, fc.2, 0.98);
+                }
+            }
+        }
+        // Glowing white-rimmed knob
+        let cy = (tr.t + tr.b) as f32 * 0.5;
+        let kc = lerp_rgb((54.0, 249.0, 246.0), (255.0, 77.0, 158.0), frac);
+        for dy in -10..=10 {
+            for dx in -10..=10 {
+                let px = kx + dx;
+                let py = cy as i32 + dy;
+                let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                if dist < 10.0 && dist > 6.5 {
+                    blend_px(buf, px, py, kc.0, kc.1, kc.2, (1.0 - (dist - 6.5) / 3.5) * 0.45);
+                } else if dist <= 6.5 && dist > 4.6 {
+                    blend_px(buf, px, py, 255.0, 255.0, 255.0, 0.98);
+                } else if dist <= 4.6 {
+                    blend_px(buf, px, py, kc.0, kc.1, kc.2, 1.0);
+                }
+            }
+        }
+    }
+
+    // 10. Sleek action buttons ("Save" highlighted with pink neon border)
+    for i in 0..BUTTONS.len() {
+        let r = btn_rect(i);
+        let hov = hover_btn == Some(i);
+        let fill = if i == 1 {
+            if hov { (76.0, 32.0, 62.0) } else { (54.0, 24.0, 46.0) }
+        } else if hov {
+            (58.0, 44.0, 74.0)
+        } else {
+            (36.0, 27.0, 46.0)
+        };
+        let bcol = if i == 1 { (255.0, 77.0, 158.0) } else if hov { (54.0, 249.0, 246.0) } else { (92.0, 70.0, 112.0) };
+        fill_round_rect(buf, r, 8.0, fill, 0.95);
+        stroke_round_rect(buf, r, 8.0, bcol, if i == 1 || hov { 0.85 } else { 0.55 });
+    }
+
+    // 11. Subtle neon border around whole panel
+    stroke_round_rect(buf, Rect { l: 1, t: 1, r: UI_W - 1, b: UI_H - 1 }, 10.0, (255.0, 77.0, 158.0), 0.35);
+}
+
 unsafe fn draw_str(hdc: *mut c_void, text: &str, mut r: Rect, fmt: u32, color: u32) {
     let w = wide(text);
     unsafe {
@@ -396,7 +643,7 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
             bmiHeader: BitmapInfoHeader {
                 biSize: std::mem::size_of::<BitmapInfoHeader>() as u32,
                 biWidth: UI_W,
-                biHeight: -UI_H, // top-down
+                biHeight: -UI_H,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB,
@@ -416,124 +663,85 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
         }
         let old_bmp = SelectObject(hdc, dib);
 
-        let br_bg = CreateSolidBrush(COL_BG);
-        let br_hdr = CreateSolidBrush(COL_HEADER);
-        let br_track = CreateSolidBrush(COL_TRACK);
-        let br_acc = CreateSolidBrush(COL_ACCENT);
-        let br_btn = CreateSolidBrush(COL_BTN);
-        let br_btn_hov = CreateSolidBrush(COL_BTN_HOV);
-        let br_border = CreateSolidBrush(COL_BORDER);
-        let pen_none = CreatePen(5, 0, 0);
-        let pen_border = CreatePen(0, 1, COL_BORDER);
+        let n = (UI_W * UI_H) as usize;
+        let bgra = std::slice::from_raw_parts_mut(bits as *mut u8, n * 4);
+        paint_vice_bg(bgra, &values, hover_btn, hover_close);
 
         let face = wide("Segoe UI");
-        let f_title = CreateFontW(-19, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
-        let f_sub = CreateFontW(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_title = CreateFontW(-26, 0, 0, 0, FW_EXTRABOLD, 1, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_by = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_sub = CreateFontW(-11, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
         let f_label = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
         let f_btn = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
 
         SetBkMode(hdc, TRANSPARENT);
-        FillRect(hdc, &Rect { l: 0, t: 0, r: UI_W, b: UI_H }, br_bg);
-        FillRect(hdc, &Rect { l: 0, t: 0, r: UI_W, b: HEADER_H }, br_hdr);
-        FillRect(hdc, &Rect { l: 0, t: HEADER_H, r: UI_W, b: HEADER_H + 1 }, br_border);
-        // Subtle 1px outer frame
-        FillRect(hdc, &Rect { l: 0, t: 0, r: UI_W, b: 1 }, br_border);
-        FillRect(hdc, &Rect { l: 0, t: UI_H - 1, r: UI_W, b: UI_H }, br_border);
-        FillRect(hdc, &Rect { l: 0, t: 0, r: 1, b: UI_H }, br_border);
-        FillRect(hdc, &Rect { l: UI_W - 1, t: 0, r: UI_W, b: UI_H }, br_border);
-
         let old_f = SelectObject(hdc, f_title);
-        draw_str(hdc, "ViceWide", Rect { l: PAD, t: 7, r: 200, b: 31 }, DT_LEFT | DT_VCENTER, COL_TEXT);
-        SelectObject(hdc, f_sub);
-        draw_str(hdc, "by Huke", Rect { l: PAD, t: 30, r: 160, b: 48 }, DT_LEFT | DT_VCENTER, COL_MUTED);
-        draw_str(hdc, "F10 / Esc", Rect { l: UI_W - 108, t: 12, r: UI_W - 42, b: 38 }, DT_RIGHT | DT_VCENTER, COL_MUTED);
 
-        let cr = close_rect();
-        if hover_close {
-            SelectObject(hdc, br_btn_hov);
-            SelectObject(hdc, pen_none);
-            RoundRect(hdc, cr.l, cr.t, cr.r, cr.b, 6, 6);
-        }
+        // ViceWide with subtle cyan/pink drop shadow
+        draw_str(hdc, "ViceWide", Rect { l: PAD + 2, t: 18, r: 220, b: 48 }, DT_LEFT | DT_VCENTER, COL_PINK);
+        draw_str(hdc, "ViceWide", Rect { l: PAD, t: 16, r: 220, b: 46 }, DT_LEFT | DT_VCENTER, COL_TEXT);
+
+        SelectObject(hdc, f_by);
+        draw_str(hdc, "by Huke", Rect { l: PAD + 2, t: 48, r: 160, b: 68 }, DT_LEFT | DT_VCENTER, COL_CYAN);
+
+        SelectObject(hdc, f_sub);
+        draw_str(hdc, "F10 / Esc", Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, DT_CENTER | DT_VCENTER, COL_TEXT);
+
         SelectObject(hdc, f_label);
-        draw_str(hdc, "×", cr, DT_CENTER | DT_VCENTER, if hover_close { COL_TEXT } else { COL_MUTED });
+        draw_str(hdc, "×", close_rect(), DT_CENTER | DT_VCENTER, if hover_close { COL_TEXT } else { COL_MUTED });
 
         for (i, d) in SLIDERS.iter().enumerate() {
-            let y_lbl = SLIDER_Y0 + (i as i32) * SLIDER_H + 2;
+            let y_lbl = SLIDER_Y0 + (i as i32) * SLIDER_H + 1;
             SelectObject(hdc, f_label);
-            draw_str(hdc, d.label, Rect { l: PAD, t: y_lbl, r: 170, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_TEXT);
+            draw_str(hdc, d.label, Rect { l: PAD, t: y_lbl, r: 180, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_TEXT);
             if d.restart {
                 SelectObject(hdc, f_sub);
-                draw_str(hdc, "(restart)", Rect { l: 148, t: y_lbl, r: 240, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_TAG);
+                draw_str(hdc, "(restart)", Rect { l: 150, t: y_lbl, r: 240, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_CORAL);
             }
             SelectObject(hdc, f_label);
-            draw_str(hdc, &format!("{:.2}", values[i]), Rect { l: UI_W - 80, t: y_lbl, r: UI_W - PAD, b: y_lbl + 20 }, DT_RIGHT | DT_VCENTER, COL_ACCENT_HOV);
-
-            let tr = slider_track_rect(i);
-            SelectObject(hdc, pen_none);
-            SelectObject(hdc, br_track);
-            RoundRect(hdc, tr.l, tr.t, tr.r, tr.b, 6, 6);
-            let frac = ((values[i] - d.min) / (d.max - d.min)).clamp(0.0, 1.0);
-            let kx = tr.l + (frac * (tr.r - tr.l) as f32).round() as i32;
-            if kx > tr.l + 2 {
-                SelectObject(hdc, br_acc);
-                RoundRect(hdc, tr.l, tr.t, kx, tr.b, 6, 6);
-            }
-            SelectObject(hdc, br_acc);
-            let cy = (tr.t + tr.b) / 2;
-            Ellipse(hdc, kx - 7, cy - 7, kx + 7, cy + 7);
+            draw_str(
+                hdc,
+                &format!("{:.2}", values[i]),
+                Rect { l: UI_W - PAD - 48, t: y_lbl, r: UI_W - PAD, b: y_lbl + 20 },
+                DT_CENTER | DT_VCENTER,
+                COL_CYAN,
+            );
         }
 
         SelectObject(hdc, f_btn);
         for (i, label) in BUTTONS.iter().enumerate() {
-            let r = btn_rect(i);
-            SelectObject(hdc, if hover_btn == Some(i) { br_btn_hov } else { br_btn });
-            SelectObject(hdc, pen_border);
-            RoundRect(hdc, r.l, r.t, r.r, r.b, 8, 8);
-            draw_str(hdc, label, r, DT_CENTER | DT_VCENTER, COL_TEXT);
+            draw_str(hdc, label, btn_rect(i), DT_CENTER | DT_VCENTER, COL_TEXT);
         }
 
         SelectObject(hdc, f_sub);
         let msg = if status.is_empty() { "Drag header to move  •  Live FOV auto-applies" } else { &status };
-        draw_str(hdc, msg, Rect { l: PAD, t: BTN_Y + BTN_H + 14, r: UI_W - PAD, b: UI_H - 10 }, DT_CENTER | DT_VCENTER, COL_MUTED);
+        draw_str(hdc, msg, Rect { l: PAD, t: BTN_Y + BTN_H + 14, r: UI_W - PAD, b: UI_H - 12 }, DT_CENTER | DT_VCENTER, COL_MUTED);
         GdiFlush();
 
-        // Convert BGRA DIB -> RGBA8 with frosted alpha (238/255) and rounded corner mask (r=10)
-        let n = (UI_W * UI_H) as usize;
+        // Convert BGRA DIB -> RGBA8 with frosted alpha (242/255) & rounded corner mask
         let src = std::slice::from_raw_parts(bits as *const u8, n * 4);
         let mut rgba = vec![0u8; n * 4];
         let corner_r = 10.0f32;
         for y in 0..UI_H {
             for x in 0..UI_W {
                 let idx = ((y * UI_W + x) as usize) * 4;
-                let b = src[idx];
-                let g = src[idx + 1];
-                let r = src[idx + 2];
-                // Rounded corner distance check
                 let dx = if x < 10 { 10 - x } else if x >= UI_W - 10 { x - (UI_W - 11) } else { 0 };
                 let dy = if y < 10 { 10 - y } else if y >= UI_H - 10 { y - (UI_H - 11) } else { 0 };
                 let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                let a = if dist > corner_r + 0.5 { 0u8 } else if dist > corner_r - 0.5 { 120u8 } else { 238u8 };
-                rgba[idx] = r;
-                rgba[idx + 1] = g;
-                rgba[idx + 2] = b;
+                let a = if dist > corner_r + 0.5 { 0u8 } else if dist > corner_r - 0.5 { 130u8 } else { 242u8 };
+                rgba[idx] = src[idx + 2];
+                rgba[idx + 1] = src[idx + 1];
+                rgba[idx + 2] = src[idx];
                 rgba[idx + 3] = a;
             }
         }
 
         SelectObject(hdc, old_f);
         DeleteObject(f_title);
+        DeleteObject(f_by);
         DeleteObject(f_sub);
         DeleteObject(f_label);
         DeleteObject(f_btn);
-        DeleteObject(br_bg);
-        DeleteObject(br_hdr);
-        DeleteObject(br_track);
-        DeleteObject(br_acc);
-        DeleteObject(br_btn);
-        DeleteObject(br_btn_hov);
-        DeleteObject(br_border);
-        DeleteObject(pen_none);
-        DeleteObject(pen_border);
         SelectObject(hdc, old_bmp);
         DeleteObject(dib);
         DeleteDC(hdc);
