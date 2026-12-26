@@ -671,16 +671,16 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if ui::is_visible() => {
             let mx = (lp & 0xFFFF) as i16 as i32;
             let my = ((lp >> 16) & 0xFFFF) as i16 as i32;
-            if ui::on_mouse_down(mx, my) {
-                return 0;
-            }
+            ui::on_mouse_down(mx, my);
+            return 0;
         }
         WM_INPUT if ui::is_visible() => return 0,
         WM_MOUSEMOVE if ui::is_visible() => {
             unsafe { ClipCursor(std::ptr::null()) };
             let mx = (lp & 0xFFFF) as i16 as i32;
             let my = ((lp >> 16) & 0xFFFF) as i16 as i32;
-            if ui::on_mouse_move(mx, my, vw, vh) { return 0; }
+            ui::on_mouse_move(mx, my, vw, vh);
+            return 0;
         }
         WM_LBUTTONUP if ui::is_visible() => {
             ui::on_mouse_up();
