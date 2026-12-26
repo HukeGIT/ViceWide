@@ -676,7 +676,7 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
             SWALLOW_ESC_UP.store(true, Ordering::Release);
             return 0;
         }
-        WM_KEYUP if wp == VK_ESCAPE && SWALLOW_ESC_UP.swap(false, Ordering::AcqRel) => return 0,
+        WM_KEYUP if wp == VK_ESCAPE && (SWALLOW_ESC_UP.swap(false, Ordering::AcqRel) || ui::hide()) => return 0,
         WM_CHAR if wp == VK_ESCAPE && SWALLOW_ESC_UP.load(Ordering::Acquire) => return 0,
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if ui::is_visible() => {
             let mx = (lp & 0xFFFF) as i16 as i32;
@@ -693,7 +693,8 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
             if ui::on_mouse_move(mx, my, vw, vh) { return 0; }
         }
         WM_LBUTTONUP if ui::is_visible() => {
-            if ui::on_mouse_up() { return 0; }
+            ui::on_mouse_up();
+            return 0;
         }
         _ => {}
     }
