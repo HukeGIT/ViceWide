@@ -564,7 +564,7 @@ impl Renderer {
             set_c(self.list, 0, 4, ndc.as_ptr(), 0);
             set_topo(self.list, 5); // TRIANGLESTRIP
             draw(self.list, 4, 1, 0, 0);
-            if !self.cur_tex.is_null() && !self.cur_upload.is_null() {
+            if ui::is_visible() && !self.cur_tex.is_null() && !self.cur_upload.is_null() {
                 if !self.cur_uploaded {
                     const SHAPE: [&[u8]; 16] = [
                         b"X...............",
@@ -693,7 +693,7 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
 }
 
 unsafe fn draw_overlay_if_visible(sc: *mut c_void) {
-    if ui::is_visible() && !INIT_FAILED.load(Ordering::Acquire) {
+    if ui::should_render() && !INIT_FAILED.load(Ordering::Acquire) {
         let q = QUEUE_PTR.load(Ordering::Acquire) as *mut c_void;
         if !q.is_null() {
             if let Ok(mut guard) = RENDERER.try_lock() {

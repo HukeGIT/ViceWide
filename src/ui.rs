@@ -4,6 +4,7 @@
 
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use crate::live;
 use crate::log;
@@ -129,6 +130,8 @@ struct UiState {
     hotkey_mods: u8,
     hotkey_vk: usize,
     status: String,
+    toast_start: Option<Instant>,
+    toast_done: bool,
 }
 
 static STATE: Mutex<UiState> = Mutex::new(UiState {
@@ -149,6 +152,8 @@ static STATE: Mutex<UiState> = Mutex::new(UiState {
     hotkey_mods: 0,
     hotkey_vk: 0x7B,
     status: String::new(),
+    toast_start: None,
+    toast_done: false,
 });
 
 pub const MOD_CTRL: u8 = 1;
@@ -341,6 +346,24 @@ fn update_slider_from_x(st: &mut UiState, i: usize, lx: i32) {
         st.status = if d.restart { "Restart required for this setting".to_string() } else { String::new() };
         st.dirty = true;
     }
+}
+
+pub fn should_render() -> bool {
+    let mut st = STATE.lock().unwrap();
+    if !st.loaded { load_from_ini(&mut st); }
+    if st.visible {
+        st.toast_done = true;
+        return true;
+    }
+    if st.toast_done { return false; }
+    let start = *st.toast_start.get_or_insert_with(Instant::now);
+    let secs = start.elapsed().as_secs_f32();
+    if secs >= 6.0 {
+        st.toast_done = true;
+        st.dirty = true;
+        return false;
+    }
+    true
 }
 
 pub fn is_visible() -> bool {
@@ -773,6 +796,21 @@ unsafe fn draw_str(hdc: *mut c_void, text: &str, mut r: Rect, fmt: u32, color: u
 
 /// Returns fresh RGBA8 pixels (UI_W * UI_H * 4) whenever the UI needs re-uploading.
 pub fn take_dirty_rgba() -> Option<Vec<u8>> {
+    let (visible, toast_alpha, hk_label, dirty) = {
+        let mut st = STATE.lock().unwrap();
+        if !st.loaded { load_from_ini(&mut st); }
+        let alpha = if !st.visible && !st.toast_done {
+            let secs = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+            if secs < 5.0 { 1.0 } else { (6.0 - secs).clamp(0.0, 1.0) }
+        } else { 0.0 };
+        let d = st.dirty || (!st.visible && alpha > 0.0 && alpha < 1.0);
+        st.dirty = false;
+        (st.visible, alpha, combo_name(st.hotkey_mods, st.hotkey_vk), d)
+    };
+    if !visible && toast_alpha > 0.0 {
+        if !dirty { return None; }
+        return Some(unsafe { render_toast_rgba(&hk_label, toast_alpha) });
+    }
     let (values, hover_btn, hover_close, hover_hk, binding_key, hk_label, status) = {
         let mut st = STATE.lock().unwrap();
         if !st.dirty { return None; }
@@ -846,7 +884,7 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
             draw_str(hdc, d.label, Rect { l: PAD, t: y_lbl, r: 180, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_TEXT);
             if d.restart {
                 SelectObject(hdc, f_sub);
-                draw_str(hdc, "(restart)", Rect { l: 150, t: y_lbl, r: 240, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_CORAL);
+                draw_str(hdc, "(restart required)", Rect { l: 146, t: y_lbl, r: 292, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_CORAL);
             }
             SelectObject(hdc, f_label);
             draw_str(
@@ -870,7 +908,8 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
 
         SelectObject(hdc, f_sub);
         let msg = if status.is_empty() { "Drag header to move  •  Live FOV auto-applies" } else { &status };
-        draw_str(hdc, msg, Rect { l: PAD, t: BTN_Y + BTN_H + 14, r: UI_W - PAD, b: UI_H - 12 }, DT_CENTER | DT_VCENTER, COL_MUTED);
+        draw_str(hdc, msg, Rect { l: PAD, t: BTN_Y + BTN_H + 10, r: UI_W - PAD, b: UI_H - 18 }, DT_CENTER | DT_VCENTER, COL_MUTED);
+        draw_str(hdc, concat!("v", env!("CARGO_PKG_VERSION")), Rect { l: UI_W - PAD - 64, t: UI_H - 20, r: UI_W - PAD, b: UI_H - 4 }, DT_CENTER | DT_VCENTER, 0x00685A78);
         GdiFlush();
 
         // Convert BGRA DIB -> RGBA8 with frosted alpha (242/255) & rounded corner mask
@@ -902,4 +941,79 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
         DeleteDC(hdc);
         Some(rgba)
     }
+}
+
+unsafe fn render_toast_rgba(hk_label: &str, alpha_mul: f32) -> Vec<u8> {
+    const TW: i32 = 272;
+    const TH: i32 = 58;
+    let n = (UI_W * UI_H) as usize;
+    let mut out = vec![0u8; n * 4];
+    unsafe {
+        let hdc = CreateCompatibleDC(std::ptr::null_mut());
+        let bi = BitmapInfo {
+            bmiHeader: BitmapInfoHeader {
+                biSize: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                biWidth: UI_W,
+                biHeight: -UI_H,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                biSizeImage: (n * 4) as u32,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [0],
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let hbm = CreateDIBSection(hdc, &bi, 0, &mut bits, std::ptr::null_mut(), 0);
+        if hbm.is_null() || bits.is_null() {
+            if !hbm.is_null() { DeleteObject(hbm); }
+            DeleteDC(hdc);
+            return out;
+        }
+        let old_bm = SelectObject(hdc, hbm);
+        let bgra = std::slice::from_raw_parts_mut(bits as *mut u8, n * 4);
+        let card = Rect { l: 0, t: 0, r: TW, b: TH };
+        fill_round_rect(bgra, card, 9.0, (22.0, 12.0, 38.0), 1.0);
+        // Left neon cyan -> hot pink accent bar
+        for y in 6..(TH - 6) {
+            let t = (y - 6) as f32 / (TH - 12).max(1) as f32;
+            let r = 54.0 + (255.0 - 54.0) * t;
+            let g = 249.0 + (77.0 - 249.0) * t;
+            let b = 246.0 + (158.0 - 246.0) * t;
+            for x in 0..4 { blend_px(bgra, x, y, r, g, b, 1.0); }
+        }
+        stroke_round_rect(bgra, card, 9.0, (255.0, 77.0, 158.0), 0.45);
+
+        let face = wide("Segoe UI");
+        let f_title = CreateFontW(-14, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_sub = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        SetBkMode(hdc, TRANSPARENT);
+        let old_f = SelectObject(hdc, f_title);
+        draw_str(hdc, "ViceWide by Huke", Rect { l: 14, t: 7, r: TW - 10, b: 30 }, DT_LEFT | DT_VCENTER, COL_TEXT);
+        SelectObject(hdc, f_sub);
+        draw_str(hdc, &format!("Press {hk_label} to open menu"), Rect { l: 14, t: 30, r: TW - 10, b: 51 }, DT_LEFT | DT_VCENTER, COL_CYAN);
+        GdiFlush();
+
+        let src = std::slice::from_raw_parts(bits as *const u8, n * 4);
+        for y in 0..TH {
+            for x in 0..TW {
+                let i = (y * UI_W + x) as usize * 4;
+                let a = (238.0 * alpha_mul).round().clamp(0.0, 255.0) as u8;
+                out[i]     = src[i + 2];
+                out[i + 1] = src[i + 1];
+                out[i + 2] = src[i];
+                out[i + 3] = a;
+            }
+        }
+        SelectObject(hdc, old_f);
+        DeleteObject(f_title);
+        DeleteObject(f_sub);
+        SelectObject(hdc, old_bm);
+        DeleteObject(hbm);
+        DeleteDC(hdc);
+    }
+    out
 }
