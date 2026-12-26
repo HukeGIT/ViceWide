@@ -86,7 +86,7 @@ const SLIDERS: [SliderDef; 8] = [
     SliderDef { label: "Third-Person FOV", min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "First-Person FOV", min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "Vehicle FOV",      min: 0.50, max: 2.00, default: 1.00, restart: false },
-    SliderDef { label: "Veh Cam Height",   min: -1.50, max: 3.00, default: 0.00, restart: false },
+    SliderDef { label: "Vehicle Cam Height",   min: -1.50, max: 3.00, default: 0.00, restart: false },
     SliderDef { label: "Cutscene FOV",     min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "Safe Zone Min X",  min: 0.10, max: 0.93, default: 0.93, restart: true },
     SliderDef { label: "Safe Zone Min Y",  min: 0.10, max: 0.93, default: 0.93, restart: true },
