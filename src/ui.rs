@@ -423,7 +423,7 @@ pub fn on_mouse_up() -> bool {
             st.dragging_panel = false;
             save = Some((st.pos_x, st.pos_y));
         }
-        st.dragging_slider = None; st.binding_key = false;
+        st.dragging_slider = None;
         was_drag
     };
     if let Some((x, y)) = save { save_pos(x, y); }

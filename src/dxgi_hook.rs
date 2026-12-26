@@ -13,6 +13,8 @@ use crate::ui::{self, UI_H, UI_W};
 
 const GWLP_WNDPROC: i32 = -4;
 const WM_KEYDOWN: u32 = 0x0100;
+const WM_KEYUP: u32 = 0x0101;
+const WM_CHAR: u32 = 0x0102;
 const WM_SYSKEYDOWN: u32 = 0x0104;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -30,6 +32,7 @@ static ORIG_RESIZE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_WNDPROC: AtomicUsize = AtomicUsize::new(0);
 static HOOKED_FACTORY: AtomicBool = AtomicBool::new(false);
 static HOOKED_SC: AtomicBool = AtomicBool::new(false);
+static SWALLOW_ESC_UP: AtomicBool = AtomicBool::new(false);
 static GAME_HWND: AtomicUsize = AtomicUsize::new(0);
 static VIEW_W: AtomicUsize = AtomicUsize::new(1920);
 static VIEW_H: AtomicUsize = AtomicUsize::new(1080);
@@ -651,7 +654,12 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
             ui::toggle(vw, vh);
             // Do not swallow F10 so LMB's menu opens and closes right alongside ViceWide.
         }
-        WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => return 0,
+        WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => {
+            SWALLOW_ESC_UP.store(true, Ordering::Release);
+            return 0;
+        }
+        WM_KEYUP if wp == VK_ESCAPE && SWALLOW_ESC_UP.swap(false, Ordering::AcqRel) => return 0,
+        WM_CHAR if wp == VK_ESCAPE && SWALLOW_ESC_UP.load(Ordering::Acquire) => return 0,
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if ui::is_visible() => {
             let mx = (lp & 0xFFFF) as i16 as i32;
             let my = ((lp >> 16) & 0xFFFF) as i16 as i32;
