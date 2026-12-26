@@ -360,6 +360,11 @@ pub fn loading_seen_ptr() -> usize {
     (&LOADING_SEEN as *const AtomicBool) as usize
 }
 
+pub fn set_viewport(vw: i32, vh: i32) {
+    if vw > 0 { LAST_VW.store(vw, Ordering::Relaxed); }
+    if vh > 0 { LAST_VH.store(vh, Ordering::Relaxed); }
+}
+
 pub fn gameplay_ready_ptr() -> usize {
     (&GAMEPLAY_READY as *const AtomicBool) as usize
 }
@@ -387,10 +392,14 @@ pub fn should_render() -> bool {
     if st.toast_done || !LOADING_SEEN.load(Ordering::Acquire) {
         return false;
     }
-    st.toast_start.get_or_insert_with(Instant::now);
-    if GAMEPLAY_READY.load(Ordering::Acquire) {
-        let gp_secs = st.gameplay_at.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-        if gp_secs >= 4.5 {
+    let secs = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+    let (vw, vh) = (LAST_VW.load(Ordering::Relaxed), LAST_VH.load(Ordering::Relaxed));
+    if secs >= 3.0 && GAMEPLAY_READY.load(Ordering::Acquire) && vw > 0 && vh > 0 {
+        let gp_secs = st.gameplay_at.get_or_insert_with(|| {
+            log::info(&format!("toast: showing resolution {vw}x{vh}"));
+            Instant::now()
+        }).elapsed().as_secs_f32();
+        if gp_secs >= 4.0 {
             st.toast_done = true;
             st.dirty = true;
             return false;
@@ -835,9 +844,10 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
         let (secs, ready, alpha) = if !st.visible && !st.toast_done && LOADING_SEEN.load(Ordering::Acquire) {
             let s = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
             let fade_in = (s / 0.45).clamp(0.0, 1.0);
-            if GAMEPLAY_READY.load(Ordering::Acquire) {
+            let (vw, vh) = (LAST_VW.load(Ordering::Relaxed), LAST_VH.load(Ordering::Relaxed));
+            if s >= 3.0 && GAMEPLAY_READY.load(Ordering::Acquire) && vw > 0 && vh > 0 {
                 let gp = st.gameplay_at.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-                let fade_out = ((4.5 - gp) / 1.2).clamp(0.0, 1.0);
+                let fade_out = ((4.0 - gp) / 1.2).clamp(0.0, 1.0);
                 (s, true, (fade_in * fade_out).clamp(0.0, 1.0))
             } else {
                 (s, false, fade_in)
