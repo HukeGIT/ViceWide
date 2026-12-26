@@ -15,6 +15,7 @@ const GWLP_WNDPROC: i32 = -4;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_KEYUP: u32 = 0x0101;
 const WM_CHAR: u32 = 0x0102;
+const WM_INPUT: u32 = 0x00FF;
 const WM_SYSKEYDOWN: u32 = 0x0104;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -85,6 +86,7 @@ unsafe extern "system" {
     fn GetCursorPos(pt: *mut Point) -> i32;
     fn ScreenToClient(h: Hwnd, pt: *mut Point) -> i32;
     fn GetAsyncKeyState(vk: i32) -> i16;
+    fn ClipCursor(rect: *const c_void) -> i32;
 }
 #[cfg_attr(windows, link(name = "kernel32"))]
 unsafe extern "system" {
@@ -667,6 +669,7 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
             let (hm, hk) = ui::hotkey_combo();
             if mods == hm && wp == hk {
                 ui::toggle(vw, vh);
+                if ui::is_visible() { unsafe { ClipCursor(std::ptr::null()) }; }
             }
         }
         WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => {
@@ -682,7 +685,9 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
                 return 0;
             }
         }
+        WM_INPUT if ui::is_visible() => return 0,
         WM_MOUSEMOVE if ui::is_visible() => {
+            unsafe { ClipCursor(std::ptr::null()) };
             let mx = (lp & 0xFFFF) as i16 as i32;
             let my = ((lp >> 16) & 0xFFFF) as i16 as i32;
             if ui::on_mouse_move(mx, my, vw, vh) { return 0; }
