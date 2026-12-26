@@ -33,6 +33,8 @@ static HOOKED_SC: AtomicBool = AtomicBool::new(false);
 static GAME_HWND: AtomicUsize = AtomicUsize::new(0);
 static VIEW_W: AtomicUsize = AtomicUsize::new(1920);
 static VIEW_H: AtomicUsize = AtomicUsize::new(1080);
+static SC_FMT: AtomicUsize = AtomicUsize::new(28);
+static SC_BUFS: AtomicUsize = AtomicUsize::new(3);
 static RENDERER: Mutex<Option<Renderer>> = Mutex::new(None);
 static QUEUE_PTR: AtomicUsize = AtomicUsize::new(0);
 static INIT_FAILED: AtomicBool = AtomicBool::new(false);
@@ -741,7 +743,7 @@ unsafe fn draw_overlay_if_visible(sc: *mut c_void) {
         if !q.is_null() {
             if let Ok(mut guard) = RENDERER.try_lock() {
                 if guard.is_none() {
-                    let r = unsafe { Renderer::new(sc, q, 3, 28) };
+                    let r = unsafe { Renderer::new(sc, q, SC_BUFS.load(Ordering::Relaxed) as u32, SC_FMT.load(Ordering::Relaxed) as u32) };
                     if r.is_none() { INIT_FAILED.store(true, Ordering::Release); }
                     *guard = r;
                 }
@@ -807,6 +809,8 @@ unsafe extern "system" fn hook_create_sc_hwnd(
                 let d = unsafe { &*desc };
                 if d.width > 0 { VIEW_W.store(d.width as usize, Ordering::Relaxed); }
                 if d.height > 0 { VIEW_H.store(d.height as usize, Ordering::Relaxed); }
+                if d.format > 0 { SC_FMT.store(d.format as usize, Ordering::Relaxed); }
+                if d.buffer_count > 0 { SC_BUFS.store(d.buffer_count as usize, Ordering::Relaxed); }
             }
             GAME_HWND.store(hwnd as usize, Ordering::Release);
             let old_wp = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hook_wndproc as *const () as isize) };

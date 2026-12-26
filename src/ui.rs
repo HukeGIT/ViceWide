@@ -372,6 +372,7 @@ pub fn gameplay_ready_ptr() -> usize {
 /// Returns (elapsed_secs, alpha) while the 2-lap perimeter comet glow should be drawn.
 pub fn toast_glow() -> Option<(f32, f32)> {
     let mut st = STATE.lock().unwrap();
+    if !LOADING_SEEN.load(Ordering::Acquire) && GAMEPLAY_READY.load(Ordering::Acquire) { LOADING_SEEN.store(true, Ordering::Release); }
     if st.visible || st.toast_done || !LOADING_SEEN.load(Ordering::Acquire) {
         return None;
     }
@@ -389,6 +390,7 @@ pub fn should_render() -> bool {
         st.toast_done = true;
         return true;
     }
+    if !LOADING_SEEN.load(Ordering::Acquire) && GAMEPLAY_READY.load(Ordering::Acquire) { LOADING_SEEN.store(true, Ordering::Release); }
     if st.toast_done || !LOADING_SEEN.load(Ordering::Acquire) {
         return false;
     }
