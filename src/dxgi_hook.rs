@@ -4,11 +4,11 @@
 #![allow(unsafe_code, non_snake_case)]
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::log;
-use crate::sys::{Hwnd, LoadLibraryW, GetProcAddress, SetWindowLongPtrW, VirtualProtect, wide};
+use crate::sys::{Hwnd, LoadLibraryW, GetModuleHandleW, GetProcAddress, SetWindowLongPtrW, VirtualProtect, wide};
 use crate::ui::{self, UI_H, UI_W};
 
 const GWLP_WNDPROC: i32 = -4;
@@ -791,12 +791,160 @@ unsafe extern "system" fn hook_create_sc_hwnd(
                     VirtualProtect(p1_slot as *mut c_void, 8, old, &mut old);
                 }
             }
+            unsafe { install_input_hooks(); }
             log::info(&format!("dxgi: hooked Present/ResizeBuffers/WndProc hwnd={hwnd:p}"));
         } else {
             HOOKED_SC.store(false, Ordering::Release);
         }
     }
     hr
+}
+
+static INPUT_HOOKED: AtomicBool = AtomicBool::new(false);
+static ORIG_GET_RAW_INPUT_DATA: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_RAW_INPUT_BUFFER: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_CURSOR_POS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CLIP_CURSOR: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_CURSOR_POS: AtomicUsize = AtomicUsize::new(0);
+static FROZEN_CUR_X: AtomicI32 = AtomicI32::new(0);
+static FROZEN_CUR_Y: AtomicI32 = AtomicI32::new(0);
+
+#[inline]
+unsafe fn zero_raw_mouse(pkt: *mut u8, avail: usize) {
+    // x64 RAWINPUTHEADER is 24 bytes (dwType at 0); RAWMOUSE ulButtons..=lLastY spans 28..44
+    if avail >= 44 && unsafe { *(pkt as *const u32) } == 0 {
+        unsafe {
+            *(pkt.add(28) as *mut u32) = 0; // usButtonFlags + usButtonData
+            *(pkt.add(32) as *mut u32) = 0; // ulRawButtons
+            *(pkt.add(36) as *mut i32) = 0; // lLastX
+            *(pkt.add(40) as *mut i32) = 0; // lLastY
+        }
+    }
+}
+
+unsafe extern "system" fn hook_get_raw_input_data(
+    h_raw: *mut c_void, ui_cmd: u32, p_data: *mut c_void, pcb_size: *mut u32, cb_hdr: u32,
+) -> u32 {
+    let f: unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut u32, u32) -> u32 =
+        unsafe { std::mem::transmute(ORIG_GET_RAW_INPUT_DATA.load(Ordering::Acquire)) };
+    let r = unsafe { f(h_raw, ui_cmd, p_data, pcb_size, cb_hdr) };
+    if ui::is_visible() && ui_cmd == 0x10000003 && !p_data.is_null() && r != u32::MAX && r >= 44 {
+        unsafe { zero_raw_mouse(p_data as *mut u8, r as usize) };
+    }
+    r
+}
+
+unsafe extern "system" fn hook_get_raw_input_buffer(
+    p_data: *mut c_void, pcb_size: *mut u32, cb_hdr: u32,
+) -> u32 {
+    let f: unsafe extern "system" fn(*mut c_void, *mut u32, u32) -> u32 =
+        unsafe { std::mem::transmute(ORIG_GET_RAW_INPUT_BUFFER.load(Ordering::Acquire)) };
+    let r = unsafe { f(p_data, pcb_size, cb_hdr) };
+    if ui::is_visible() && !p_data.is_null() && r != u32::MAX && r > 0 && !pcb_size.is_null() {
+        let mut ptr = p_data as *mut u8;
+        let end = unsafe { ptr.add(*pcb_size as usize) };
+        for _ in 0..r {
+            let rem = (end as usize).saturating_sub(ptr as usize);
+            if rem < 24 { break; }
+            let sz = unsafe { *(ptr.add(4) as *const u32) } as usize;
+            if sz < 24 || sz > rem { break; }
+            unsafe { zero_raw_mouse(ptr, sz) };
+            let step = (sz + 7) & !7;
+            if step == 0 || step > rem { break; }
+            ptr = unsafe { ptr.add(step) };
+        }
+    }
+    r
+}
+
+unsafe extern "system" fn hook_set_cursor_pos(x: i32, y: i32) -> i32 {
+    if ui::is_visible() { return 1; }
+    let f: unsafe extern "system" fn(i32, i32) -> i32 =
+        unsafe { std::mem::transmute(ORIG_SET_CURSOR_POS.load(Ordering::Acquire)) };
+    unsafe { f(x, y) }
+}
+
+unsafe extern "system" fn hook_clip_cursor(rect: *const c_void) -> i32 {
+    if ui::is_visible() && !rect.is_null() { return 1; }
+    let f: unsafe extern "system" fn(*const c_void) -> i32 =
+        unsafe { std::mem::transmute(ORIG_CLIP_CURSOR.load(Ordering::Acquire)) };
+    unsafe { f(rect) }
+}
+
+unsafe extern "system" fn hook_get_cursor_pos(pt: *mut Point) -> i32 {
+    let f: unsafe extern "system" fn(*mut Point) -> i32 =
+        unsafe { std::mem::transmute(ORIG_GET_CURSOR_POS.load(Ordering::Acquire)) };
+    if ui::is_visible() && !pt.is_null() {
+        unsafe {
+            (*pt).x = FROZEN_CUR_X.load(Ordering::Relaxed);
+            (*pt).y = FROZEN_CUR_Y.load(Ordering::Relaxed);
+        }
+        return 1;
+    }
+    let r = unsafe { f(pt) };
+    if r != 0 && !pt.is_null() {
+        unsafe {
+            FROZEN_CUR_X.store((*pt).x, Ordering::Relaxed);
+            FROZEN_CUR_Y.store((*pt).y, Ordering::Relaxed);
+        }
+    }
+    r
+}
+
+unsafe fn iat_hook_module(module: *mut c_void, real: usize, hook: usize) -> bool {
+    if module.is_null() || real == 0 { return false; }
+    let base = module as usize;
+    let pe_off = unsafe { *((base + 0x3c) as *const u32) } as usize;
+    let pe = base + pe_off;
+    let dir = unsafe { *((pe + 0x90) as *const u32) } as usize;
+    let size = unsafe { *((pe + 0x94) as *const u32) } as usize;
+    if dir == 0 || size == 0 { return false; }
+    let mut patched = false;
+    let mut d = base + dir;
+    let end = d + size;
+    while d + 20 <= end && unsafe { *((d + 16) as *const u32) } != 0 {
+        let mut slot = base + unsafe { *((d + 16) as *const u32) } as usize;
+        while unsafe { *(slot as *const usize) } != 0 {
+            if unsafe { *(slot as *const usize) } == real {
+                let mut old = 0u32;
+                if unsafe { VirtualProtect(slot as *mut c_void, 8, 0x04, &mut old) } != 0 {
+                    unsafe { *(slot as *mut usize) = hook };
+                    unsafe { VirtualProtect(slot as *mut c_void, 8, old, &mut old) };
+                    patched = true;
+                }
+            }
+            slot += 8;
+        }
+        d += 20;
+    }
+    patched
+}
+
+unsafe fn install_input_hooks() {
+    if INPUT_HOOKED.swap(true, Ordering::AcqRel) { return; }
+    let user32 = unsafe { GetModuleHandleW(wide("user32.dll").as_ptr()) };
+    if user32.is_null() { return; }
+    let mods = [
+        unsafe { GetModuleHandleW(std::ptr::null()) },
+        unsafe { GetModuleHandleW(wide("SDL3.dll").as_ptr()) },
+    ];
+    let table: [(&[u8], &AtomicUsize, usize); 5] = [
+        (b"GetRawInputData\0", &ORIG_GET_RAW_INPUT_DATA, hook_get_raw_input_data as *const () as usize),
+        (b"GetRawInputBuffer\0", &ORIG_GET_RAW_INPUT_BUFFER, hook_get_raw_input_buffer as *const () as usize),
+        (b"SetCursorPos\0", &ORIG_SET_CURSOR_POS, hook_set_cursor_pos as *const () as usize),
+        (b"ClipCursor\0", &ORIG_CLIP_CURSOR, hook_clip_cursor as *const () as usize),
+        (b"GetCursorPos\0", &ORIG_GET_CURSOR_POS, hook_get_cursor_pos as *const () as usize),
+    ];
+    let mut count = 0u32;
+    for (name, orig_slot, hook_fn) in table {
+        let real = unsafe { GetProcAddress(user32, name.as_ptr()) } as usize;
+        if real == 0 { continue; }
+        orig_slot.store(real, Ordering::Release);
+        for m in mods {
+            if unsafe { iat_hook_module(m, real, hook_fn) } { count += 1; }
+        }
+    }
+    log::info(&format!("dxgi: installed {count} mouse/cursor freeze hooks"));
 }
 
 pub unsafe fn inspect_factory(factory: *mut c_void) {
