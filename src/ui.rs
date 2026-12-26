@@ -804,7 +804,7 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
             if secs < 5.0 { 1.0 } else { (6.0 - secs).clamp(0.0, 1.0) }
         } else { 0.0 };
         let d = st.dirty || (!st.visible && alpha > 0.0 && alpha < 1.0);
-        st.dirty = false;
+        if !st.visible && alpha > 0.0 { st.dirty = false; }
         (st.visible, alpha, combo_name(st.hotkey_mods, st.hotkey_vk), d)
     };
     if !visible && toast_alpha > 0.0 {
