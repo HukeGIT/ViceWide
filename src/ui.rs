@@ -11,13 +11,29 @@ use crate::options;
 use crate::sys::{wide, Rect};
 
 pub const UI_W: i32 = 380;
-pub const UI_H: i32 = 596;
+pub const UI_H: i32 = 620;
 const HEADER_H: i32 = 84;
 const PAD: i32 = 18;
-const SLIDER_H: i32 = 44;
-const SLIDER_Y0: i32 = HEADER_H + 14;
-const HK_Y: i32 = SLIDER_Y0 + 8 * SLIDER_H + 6;
-const BTN_Y: i32 = HK_Y + 42;
+const SEC_H: i32 = 22;
+const SLIDER_H: i32 = 42;
+const SLIDER_Y0: i32 = HEADER_H + 10;
+const SECTIONS: [(usize, &str); 3] = [(0, "FOV"), (4, "CAMERA"), (5, "HUD")];
+const HK_Y: i32 = SLIDER_Y0 + 8 * SLIDER_H + 3 * SEC_H + 10;
+const BTN_Y: i32 = HK_Y + 40;
+
+fn slider_y(i: usize) -> i32 {
+    let mut y = SLIDER_Y0;
+    for j in 0..=i {
+        if SECTIONS.iter().any(|&(idx, _)| idx == j) { y += SEC_H; }
+        if j == i { return y; }
+        y += SLIDER_H;
+    }
+    y
+}
+
+fn section_y(first_slider: usize) -> i32 {
+    slider_y(first_slider) - SEC_H
+}
 const BTN_H: i32 = 32;
 const BTN_GAP: i32 = 10;
 
@@ -86,8 +102,8 @@ const SLIDERS: [SliderDef; 8] = [
     SliderDef { label: "Third-Person FOV", min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "First-Person FOV", min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "Vehicle FOV",      min: 0.50, max: 2.00, default: 1.00, restart: false },
-    SliderDef { label: "Vehicle Cam Height",   min: -1.50, max: 3.00, default: 0.00, restart: false },
-    SliderDef { label: "Cutscene FOV",     min: 0.50, max: 2.00, default: 1.00, restart: false },
+    SliderDef { label: "Cutscene FOV",       min: 0.50, max: 2.00, default: 1.00, restart: false },
+    SliderDef { label: "Vehicle Cam Height", min: -1.50, max: 3.00, default: 0.00, restart: false },
     SliderDef { label: "Safe Zone Min X",  min: 0.10, max: 0.93, default: 0.93, restart: true },
     SliderDef { label: "Safe Zone Min Y",  min: 0.10, max: 0.93, default: 0.93, restart: true },
     SliderDef { label: "HUD Scale",        min: 0.80, max: 2.00, default: 1.00, restart: true },
@@ -116,7 +132,7 @@ struct UiState {
 }
 
 static STATE: Mutex<UiState> = Mutex::new(UiState {
-    values: [1.0, 1.0, 1.0, 0.0, 1.0, 0.93, 0.93, 1.0],
+    values: [1.0, 1.0, 1.0, 1.0, 0.0, 0.93, 0.93, 1.0],
     visible: false,
     loaded: false,
     dirty: true,
@@ -241,8 +257,8 @@ fn load_from_ini(st: &mut UiState) {
         st.values[0] = o.tp_fov.unwrap_or(1.0) as f32;
         st.values[1] = o.fp_fov.unwrap_or(1.0) as f32;
         st.values[2] = o.veh_fov.unwrap_or(1.0) as f32;
-        st.values[3] = o.veh_height.unwrap_or(0.0) as f32;
-        st.values[4] = o.fov.unwrap_or(1.0) as f32;
+        st.values[3] = o.fov.unwrap_or(1.0) as f32;
+        st.values[4] = o.veh_height.unwrap_or(0.0) as f32;
         st.values[5] = o.safezone_min_x.unwrap_or(0.93) as f32;
         st.values[6] = o.safezone_min_y.unwrap_or(0.93) as f32;
         st.values[7] = o.hud_scale.unwrap_or(1.0) as f32;
@@ -263,8 +279,8 @@ fn save_all(st: &mut UiState) {
         ("thirdperson_fov_scale", format!("{:.2}", st.values[0])),
         ("firstperson_fov_scale", format!("{:.2}", st.values[1])),
         ("vehicle_fov_scale", format!("{:.2}", st.values[2])),
-        ("vehicle_cam_height", format!("{:.2}", st.values[3])),
-        ("cutscene_fov_scale", format!("{:.2}", st.values[4])),
+        ("cutscene_fov_scale", format!("{:.2}", st.values[3])),
+        ("vehicle_cam_height", format!("{:.2}", st.values[4])),
         ("safezone_min_x", format!("{:.2}", st.values[5])),
         ("safezone_min_y", format!("{:.2}", st.values[6])),
         ("hud_scale", format!("{:.2}", st.values[7])),
@@ -287,14 +303,14 @@ fn apply_slider_value(i: usize, v: f32) {
         0 => { let _ = live::set_tp_fov(v); }
         1 => { let _ = live::set_fp_fov(v); }
         2 => { let _ = live::set_veh_fov(v); }
-        3 => { let _ = live::set_veh_height(v); }
-        4 => { let _ = live::set_cutscene_fov(v); }
+        3 => { let _ = live::set_cutscene_fov(v); }
+        4 => { let _ = live::set_veh_height(v); }
         _ => {}
     }
 }
 
 fn slider_track_rect(i: usize) -> Rect {
-    let y = SLIDER_Y0 + (i as i32) * SLIDER_H + 26;
+    let y = slider_y(i) + 25;
     Rect { l: PAD, t: y, r: UI_W - PAD, b: y + 6 }
 }
 
@@ -670,9 +686,19 @@ fn paint_vice_bg(buf: &mut [u8], values: &[f32; 8], hover_btn: Option<usize>, ho
     fill_round_rect(buf, Rect { l: UI_W - 140, t: 14, r: UI_W - 42, b: 34 }, 9.0, (18.0, 12.0, 28.0), 0.55);
     stroke_round_rect(buf, Rect { l: UI_W - 140, t: 14, r: UI_W - 42, b: 34 }, 9.0, (255.0, 255.0, 255.0), 0.16);
 
+    // 8b. Subtle section divider hairlines
+    for &(idx, _) in &SECTIONS {
+        let sy = section_y(idx) + SEC_H - 6;
+        for x in (PAD + 64)..(UI_W - PAD) {
+            let t = (x - (PAD + 64)) as f32 / ((UI_W - PAD) - (PAD + 64)).max(1) as f32;
+            let a = (1.0 - t) * 0.45;
+            blend_px(buf, x, sy, 255.0, 77.0, 158.0, a);
+        }
+    }
+
     // 9. Neon gradient sliders + white-rimmed knobs + value pills
     for (i, d) in SLIDERS.iter().enumerate() {
-        let y_lbl = SLIDER_Y0 + (i as i32) * SLIDER_H + 1;
+        let y_lbl = slider_y(i) + 1;
         // Value pill behind numeric readout
         fill_round_rect(buf, Rect { l: UI_W - PAD - 48, t: y_lbl, r: UI_W - PAD, b: y_lbl + 20 }, 6.0, (36.0, 26.0, 48.0), 0.90);
         stroke_round_rect(buf, Rect { l: UI_W - PAD - 48, t: y_lbl, r: UI_W - PAD, b: y_lbl + 20 }, 6.0, (255.0, 77.0, 158.0), 0.28);
@@ -808,8 +834,14 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
         SelectObject(hdc, f_label);
         draw_str(hdc, "×", close_rect(), DT_CENTER | DT_VCENTER, if hover_close { COL_TEXT } else { COL_MUTED });
 
+        SelectObject(hdc, f_by);
+        for &(idx, title) in &SECTIONS {
+            let sy = section_y(idx) + 2;
+            draw_str(hdc, title, Rect { l: PAD, t: sy, r: PAD + 120, b: sy + SEC_H - 2 }, DT_LEFT | DT_VCENTER, COL_PINK);
+        }
+
         for (i, d) in SLIDERS.iter().enumerate() {
-            let y_lbl = SLIDER_Y0 + (i as i32) * SLIDER_H + 1;
+            let y_lbl = slider_y(i) + 1;
             SelectObject(hdc, f_label);
             draw_str(hdc, d.label, Rect { l: PAD, t: y_lbl, r: 180, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_TEXT);
             if d.restart {
