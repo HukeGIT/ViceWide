@@ -204,14 +204,26 @@ VOut VSMain(uint id : SV_VertexID) {
 float4 PSMain(VOut i) : SV_Target {
     if (glow.w > 0.5) {
         float2 p = i.uv;
-        float2 d = min(p, 1.0 - p);
-        float edge = min(d.x * glow.z, d.y);
-        float core = exp(-edge * 95.0) * 0.95;
-        float halo = exp(-edge * 16.0) * 0.52;
-        float intensity = (core + halo) * glow.y;
-        float2 c = (p - 0.5) * float2(glow.z, 1.0);
-        float ang = atan2(c.y, c.x) / 6.2831853 + 0.5;
-        float phase = frac(ang - glow.x * 0.85);
+        float w = glow.z;
+        float perim = 2.0 * (w + 1.0);
+        float top_d = p.y;
+        float right_d = (1.0 - p.x) * w;
+        float bot_d = 1.0 - p.y;
+        float left_d = p.x * w;
+        float edge = min(min(top_d, bot_d), min(right_d, left_d));
+        float s;
+        if (edge == top_d)        s = (p.x * w) / perim;
+        else if (edge == right_d) s = (w + p.y) / perim;
+        else if (edge == bot_d)   s = (w + 1.0 + (1.0 - p.x) * w) / perim;
+        else                      s = (2.0 * w + 1.0 + (1.0 - p.y)) / perim;
+        float head = frac(glow.x / 2.6);
+        float behind = frac(head - s);
+        float trail = exp(-behind * 11.0) * smoothstep(0.42, 0.0, behind);
+        float core = exp(-edge * 170.0) * 0.90;
+        float halo = exp(-edge * 34.0) * 0.28;
+        float lap = smoothstep(0.0, 0.20, glow.x) * smoothstep(3.3, 2.2, glow.x);
+        float intensity = (core + halo) * trail * lap;
+        float phase = frac(s * 2.0 - glow.x * 0.55);
         float3 c1 = float3(0.21, 0.98, 0.96);
         float3 c2 = float3(1.00, 0.30, 0.62);
         float3 c3 = float3(1.00, 0.55, 0.26);
@@ -220,8 +232,7 @@ float4 PSMain(VOut i) : SV_Target {
                    : (phase < 0.50) ? lerp(c2, c3, (phase - 0.25) * 4.0)
                    : (phase < 0.75) ? lerp(c3, c4, (phase - 0.50) * 4.0)
                                     : lerp(c4, c1, (phase - 0.75) * 4.0);
-        float pulse = 0.75 + 0.25 * sin((ang - glow.x * 0.9) * 12.56637);
-        return float4(col * pulse, saturate(intensity));
+        return float4(col, saturate(intensity));
     }
     return tex.Sample(smp, i.uv);
 }
