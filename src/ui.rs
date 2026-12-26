@@ -11,12 +11,12 @@ use crate::options;
 use crate::sys::{wide, Rect};
 
 pub const UI_W: i32 = 380;
-pub const UI_H: i32 = 508;
+pub const UI_H: i32 = 552;
 const HEADER_H: i32 = 84;
 const PAD: i32 = 18;
 const SLIDER_H: i32 = 44;
 const SLIDER_Y0: i32 = HEADER_H + 14;
-const HK_Y: i32 = SLIDER_Y0 + 6 * SLIDER_H + 6;
+const HK_Y: i32 = SLIDER_Y0 + 7 * SLIDER_H + 6;
 const BTN_Y: i32 = HK_Y + 42;
 const BTN_H: i32 = 32;
 const BTN_GAP: i32 = 10;
@@ -82,9 +82,10 @@ struct SliderDef {
     restart: bool,
 }
 
-const SLIDERS: [SliderDef; 6] = [
+const SLIDERS: [SliderDef; 7] = [
     SliderDef { label: "Third-Person FOV", min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "First-Person FOV", min: 0.50, max: 2.00, default: 1.00, restart: false },
+    SliderDef { label: "Vehicle FOV",      min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "Cutscene FOV",     min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "Safe Zone Min X",  min: 0.10, max: 0.93, default: 0.93, restart: true },
     SliderDef { label: "Safe Zone Min Y",  min: 0.10, max: 0.93, default: 0.93, restart: true },
@@ -94,7 +95,7 @@ const SLIDERS: [SliderDef; 6] = [
 const BUTTONS: [&str; 3] = ["Reload", "Save", "Reset"];
 
 struct UiState {
-    values: [f32; 6],
+    values: [f32; 7],
     visible: bool,
     loaded: bool,
     dirty: bool,
@@ -114,7 +115,7 @@ struct UiState {
 }
 
 static STATE: Mutex<UiState> = Mutex::new(UiState {
-    values: [1.0, 1.0, 1.0, 0.93, 0.93, 1.0],
+    values: [1.0, 1.0, 1.0, 1.0, 0.93, 0.93, 1.0],
     visible: false,
     loaded: false,
     dirty: true,
@@ -238,10 +239,11 @@ fn load_from_ini(st: &mut UiState) {
     if let Some(o) = options::read_current() {
         st.values[0] = o.tp_fov.unwrap_or(1.0) as f32;
         st.values[1] = o.fp_fov.unwrap_or(1.0) as f32;
-        st.values[2] = o.fov.unwrap_or(1.0) as f32;
-        st.values[3] = o.safezone_min_x.unwrap_or(0.93) as f32;
-        st.values[4] = o.safezone_min_y.unwrap_or(0.93) as f32;
-        st.values[5] = o.hud_scale.unwrap_or(1.0) as f32;
+        st.values[2] = o.veh_fov.unwrap_or(1.0) as f32;
+        st.values[3] = o.fov.unwrap_or(1.0) as f32;
+        st.values[4] = o.safezone_min_x.unwrap_or(0.93) as f32;
+        st.values[5] = o.safezone_min_y.unwrap_or(0.93) as f32;
+        st.values[6] = o.hud_scale.unwrap_or(1.0) as f32;
     }
     if let Some(x) = options::read_key_i32("menu_x") { st.pos_x = x; }
     if let Some(y) = options::read_key_i32("menu_y") { st.pos_y = y; }
@@ -258,10 +260,11 @@ fn save_all(st: &mut UiState) {
     let pairs = [
         ("thirdperson_fov_scale", format!("{:.2}", st.values[0])),
         ("firstperson_fov_scale", format!("{:.2}", st.values[1])),
-        ("cutscene_fov_scale", format!("{:.2}", st.values[2])),
-        ("safezone_min_x", format!("{:.2}", st.values[3])),
-        ("safezone_min_y", format!("{:.2}", st.values[4])),
-        ("hud_scale", format!("{:.2}", st.values[5])),
+        ("vehicle_fov_scale", format!("{:.2}", st.values[2])),
+        ("cutscene_fov_scale", format!("{:.2}", st.values[3])),
+        ("safezone_min_x", format!("{:.2}", st.values[4])),
+        ("safezone_min_y", format!("{:.2}", st.values[5])),
+        ("hud_scale", format!("{:.2}", st.values[6])),
         ("menu_x", st.pos_x.to_string()),
         ("menu_y", st.pos_y.to_string()),
         ("menu_key", combo_name(st.hotkey_mods, st.hotkey_vk)),
@@ -280,7 +283,8 @@ fn apply_slider_value(i: usize, v: f32) {
     match i {
         0 => { let _ = live::set_tp_fov(v); }
         1 => { let _ = live::set_fp_fov(v); }
-        2 => { let _ = live::set_cutscene_fov(v); }
+        2 => { let _ = live::set_veh_fov(v); }
+        3 => { let _ = live::set_cutscene_fov(v); }
         _ => {}
     }
 }
@@ -375,7 +379,7 @@ pub fn on_mouse_down(mx: i32, my: i32) -> bool {
             match i {
                 0 => {
                     load_from_ini(&mut st);
-                    for j in 0..3 { apply_slider_value(j, st.values[j]); }
+                    for j in 0..4 { apply_slider_value(j, st.values[j]); }
                     log::info("overlay: reloaded settings");
                     st.status = "Reloaded".to_string();
                 }
@@ -568,7 +572,7 @@ fn draw_palm(buf: &mut [u8], bx: f32, by: f32, scale: f32, lean: f32) {
     }
 }
 
-fn paint_vice_bg(buf: &mut [u8], values: &[f32; 6], hover_btn: Option<usize>, hover_close: bool, hover_hk: bool, binding_key: bool) {
+fn paint_vice_bg(buf: &mut [u8], values: &[f32; 7], hover_btn: Option<usize>, hover_close: bool, hover_hk: bool, binding_key: bool) {
     // 1. Body dark glass gradient (#16111F -> #100E18)
     for y in HEADER_H..UI_H {
         let t = (y - HEADER_H) as f32 / (UI_H - HEADER_H) as f32;

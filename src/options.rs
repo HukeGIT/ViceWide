@@ -9,7 +9,7 @@ const HEADER: &str = "// ViceWide by Huke - GTA VI ultrawide & camera options fo
 ";
 
 /// (first key, text): one block per option, so an older file can be topped up with the ones it lacks.
-const BLOCKS: [(&str, &str); 13] = [
+const BLOCKS: [(&str, &str); 14] = [
     ("auto_res", "
 // Automatic resolution: true = while res_x and res_y below are empty, use the monitor's own resolution (the HUD
 // and menus scale to it). false or empty = off (the game keeps its own resolution).
@@ -46,6 +46,10 @@ thirdperson_fov_scale =
     ("firstperson_fov_scale", "
 // First-person gameplay FOV multiplier: 1.2 = 20% wider, 0.8 = 20% narrower (0.5 - 2). Empty = unchanged.
 firstperson_fov_scale =
+"),
+    ("vehicle_fov_scale", "
+// Third-person vehicle FOV multiplier: 1.2 = 20% wider, 0.8 = 20% narrower (0.5 - 2). Empty = unchanged.
+vehicle_fov_scale =
 "),
     ("hud_scale", "
 // HUD and menu size. Empty or 1 = 4K proportions (the UI laid out as if the screen were 2160 tall, which is what
@@ -166,6 +170,7 @@ pub struct Options {
     pub fov: Option<f64>,
     pub tp_fov: Option<f64>,
     pub fp_fov: Option<f64>,
+    pub veh_fov: Option<f64>,
     pub hud_scale: Option<f64>,
     pub safezone_min_x: Option<f64>,
     pub safezone_min_y: Option<f64>,
@@ -310,6 +315,7 @@ fn parse(text: &str) -> Options {
     let fov = number(text, "cutscene_fov_scale", 0.5, 2.0).filter(|f| (f - 1.0).abs() > 1e-6);
     let tp_fov = number(text, "thirdperson_fov_scale", 0.5, 2.0).filter(|f| (f - 1.0).abs() > 1e-6);
     let fp_fov = number(text, "firstperson_fov_scale", 0.5, 2.0).filter(|f| (f - 1.0).abs() > 1e-6);
+    let veh_fov = number(text, "vehicle_fov_scale", 0.5, 2.0).filter(|f| (f - 1.0).abs() > 1e-6);
     // below 0.8 menu panels shrink but their text doesn't (pause labels get cut off)
     let hud_scale = number(text, "hud_scale", 0.8, 2.0);
     let safezone_min_x = number(text, "safezone_min_x", 0.1, SAFEZONE_VANILLA_MIN).filter(|v| (v - SAFEZONE_VANILLA_MIN).abs() > 1e-6);
@@ -332,7 +338,7 @@ fn parse(text: &str) -> Options {
             false
         }
     };
-    Options { res, auto_res, fov, tp_fov, fp_fov, hud_scale, safezone_min_x, safezone_min_y, disable_upscaling, ignore_gamever, borderless, loading_fill }
+    Options { res, auto_res, fov, tp_fov, fp_fov, veh_fov, hud_scale, safezone_min_x, safezone_min_y, disable_upscaling, ignore_gamever, borderless, loading_fill }
 }
 
 #[cfg(test)]
