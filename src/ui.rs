@@ -108,6 +108,7 @@ struct UiState {
     hover_close: bool,
     hover_hk: bool,
     binding_key: bool,
+    hotkey_mods: u8,
     hotkey_vk: usize,
     status: String,
 }
@@ -127,12 +128,25 @@ static STATE: Mutex<UiState> = Mutex::new(UiState {
     hover_close: false,
     hover_hk: false,
     binding_key: false,
+    hotkey_mods: 0,
     hotkey_vk: 0x79,
     status: String::new(),
 });
 
-pub fn vk_name(vk: usize) -> String {
-    match vk {
+pub const MOD_CTRL: u8 = 1;
+pub const MOD_ALT: u8 = 2;
+pub const MOD_SHIFT: u8 = 4;
+
+pub fn is_modifier_vk(vk: usize) -> bool {
+    matches!(vk, 0x10..=0x12 | 0xA0..=0xA5)
+}
+
+pub fn combo_name(mods: u8, vk: usize) -> String {
+    let mut parts = Vec::new();
+    if mods & MOD_CTRL != 0 { parts.push("Ctrl".to_string()); }
+    if mods & MOD_ALT != 0 { parts.push("Alt".to_string()); }
+    if mods & MOD_SHIFT != 0 { parts.push("Shift".to_string()); }
+    let key = match vk {
         0x70..=0x7B => format!("F{}", vk - 0x6F),
         0x2D => "Ins".to_string(),
         0x2E => "Del".to_string(),
@@ -145,54 +159,72 @@ pub fn vk_name(vk: usize) -> String {
         0x60..=0x69 => format!("Num{}", vk - 0x60),
         0x41..=0x5A => ((vk as u8) as char).to_string(),
         _ => format!("VK{vk:X}"),
-    }
+    };
+    parts.push(key);
+    parts.join("+")
 }
 
-fn vk_from_name(s: &str) -> Option<usize> {
-    let u = s.trim().to_ascii_uppercase();
-    if let Some(n) = u.strip_prefix('F').and_then(|r| r.parse::<usize>().ok()) && (1..=12).contains(&n) {
-        return Some(0x6F + n);
+fn parse_combo(s: &str) -> Option<(u8, usize)> {
+    let mut mods = 0u8;
+    let mut vk = None;
+    for tok in s.split('+').map(|p| p.trim().to_ascii_uppercase()) {
+        match tok.as_str() {
+            "CTRL" | "CONTROL" => mods |= MOD_CTRL,
+            "ALT" => mods |= MOD_ALT,
+            "SHIFT" => mods |= MOD_SHIFT,
+            "" => {}
+            k => {
+                vk = if let Some(n) = k.strip_prefix('F').and_then(|r| r.parse::<usize>().ok()).filter(|n| (1..=12).contains(n)) {
+                    Some(0x6F + n)
+                } else if let Some(n) = k.strip_prefix("NUM").and_then(|r| r.parse::<usize>().ok()).filter(|n| *n <= 9) {
+                    Some(0x60 + n)
+                } else if k.len() == 1 && k.as_bytes()[0].is_ascii_uppercase() {
+                    Some(k.as_bytes()[0] as usize)
+                } else if k == "`" {
+                    Some(0xC0)
+                } else {
+                    match k {
+                        "INS" | "INSERT" => Some(0x2D),
+                        "DEL" | "DELETE" => Some(0x2E),
+                        "PGUP" | "PAGEUP" => Some(0x21),
+                        "PGDN" | "PAGEDOWN" => Some(0x22),
+                        "HOME" => Some(0x24),
+                        "END" => Some(0x23),
+                        "TAB" => Some(0x09),
+                        _ => k.strip_prefix("VK").and_then(|h| usize::from_str_radix(h, 16).ok()),
+                    }
+                };
+            }
+        }
     }
-    if let Some(n) = u.strip_prefix("NUM").and_then(|r| r.parse::<usize>().ok()) && n <= 9 {
-        return Some(0x60 + n);
-    }
-    if u.len() == 1 {
-        let b = u.as_bytes()[0];
-        if b.is_ascii_uppercase() { return Some(b as usize); }
-        if b == b'`' { return Some(0xC0); }
-    }
-    match u.as_str() {
-        "INS" | "INSERT" => Some(0x2D),
-        "DEL" | "DELETE" => Some(0x2E),
-        "PGUP" | "PAGEUP" => Some(0x21),
-        "PGDN" | "PAGEDOWN" => Some(0x22),
-        "HOME" => Some(0x24),
-        "END" => Some(0x23),
-        "TAB" => Some(0x09),
-        _ => u.strip_prefix("VK").and_then(|h| usize::from_str_radix(h, 16).ok()),
-    }
+    vk.map(|v| (mods, v))
 }
 
-pub fn hotkey_vk() -> usize {
+pub fn hotkey_combo() -> (u8, usize) {
     let mut st = STATE.lock().unwrap();
     if !st.loaded {
-        if let Some(k) = options::read_key_str("menu_key").and_then(|s| vk_from_name(&s)) { st.hotkey_vk = k; }
+        if let Some((m, k)) = options::read_key_str("menu_key").and_then(|s| parse_combo(&s)) {
+            st.hotkey_mods = m;
+            st.hotkey_vk = k;
+        }
         st.loaded = true;
     }
-    st.hotkey_vk
+    (st.hotkey_mods, st.hotkey_vk)
 }
 
 pub fn is_binding_key() -> bool { STATE.lock().unwrap().binding_key }
 
-pub fn capture_hotkey(vk: usize) -> bool {
+pub fn capture_hotkey(mods: u8, vk: usize) -> bool {
+    if is_modifier_vk(vk) { return false; } // Wait for the actual non-modifier key
     let mut st = STATE.lock().unwrap();
     if !st.binding_key { return false; }
     st.binding_key = false;
     if vk == 0x1B {
         st.status = "Hotkey change cancelled".to_string();
     } else {
+        st.hotkey_mods = mods;
         st.hotkey_vk = vk;
-        let name = vk_name(vk);
+        let name = combo_name(mods, vk);
         let _ = options::save_keys(&[("menu_key", name.clone())]);
         log::info(&format!("overlay: menu hotkey set to {name}"));
         st.status = format!("Hotkey set to {name}");
@@ -201,7 +233,7 @@ pub fn capture_hotkey(vk: usize) -> bool {
     true
 }
 
-fn hk_rect() -> Rect { Rect { l: UI_W - PAD - 92, t: HK_Y, r: UI_W - PAD, b: HK_Y + 26 } }
+fn hk_rect() -> Rect { Rect { l: UI_W - PAD - 122, t: HK_Y, r: UI_W - PAD, b: HK_Y + 26 } }
 fn load_from_ini(st: &mut UiState) {
     if let Some(o) = options::read_current() {
         st.values[0] = o.tp_fov.unwrap_or(1.0) as f32;
@@ -213,7 +245,7 @@ fn load_from_ini(st: &mut UiState) {
     }
     if let Some(x) = options::read_key_i32("menu_x") { st.pos_x = x; }
     if let Some(y) = options::read_key_i32("menu_y") { st.pos_y = y; }
-    if let Some(k) = options::read_key_str("menu_key").and_then(|s| vk_from_name(&s)) { st.hotkey_vk = k; }
+    if let Some((m, k)) = options::read_key_str("menu_key").and_then(|s| parse_combo(&s)) { st.hotkey_mods = m; st.hotkey_vk = k; }
     st.loaded = true;
     st.dirty = true;
 }
@@ -232,7 +264,7 @@ fn save_all(st: &mut UiState) {
         ("hud_scale", format!("{:.2}", st.values[5])),
         ("menu_x", st.pos_x.to_string()),
         ("menu_y", st.pos_y.to_string()),
-        ("menu_key", vk_name(st.hotkey_vk)),
+        ("menu_key", combo_name(st.hotkey_mods, st.hotkey_vk)),
     ];
     match options::save_keys(&pairs) {
         Ok(()) => {
@@ -365,7 +397,7 @@ pub fn on_mouse_down(mx: i32, my: i32) -> bool {
                         st.values[j] = d.default;
                         apply_slider_value(j, d.default);
                     }
-                    st.hotkey_vk = 0x79; log::info("overlay: reset settings to defaults");
+                    st.hotkey_mods = 0; st.hotkey_vk = 0x79; log::info("overlay: reset settings to defaults");
                     st.status = "Reset to defaults (Save to keep)".to_string();
                 }
                 _ => {}
@@ -639,8 +671,8 @@ fn paint_vice_bg(buf: &mut [u8], values: &[f32; 6], hover_btn: Option<usize>, ho
     fill_round_rect(buf, cr, 6.0, if hover_close { (255.0, 77.0, 158.0) } else { (18.0, 12.0, 28.0) }, if hover_close { 0.85 } else { 0.55 });
 
     // 8. F10 / Esc subtle pill badge
-    fill_round_rect(buf, Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, 9.0, (18.0, 12.0, 28.0), 0.55);
-    stroke_round_rect(buf, Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, 9.0, (255.0, 255.0, 255.0), 0.16);
+    fill_round_rect(buf, Rect { l: UI_W - 140, t: 14, r: UI_W - 42, b: 34 }, 9.0, (18.0, 12.0, 28.0), 0.55);
+    stroke_round_rect(buf, Rect { l: UI_W - 140, t: 14, r: UI_W - 42, b: 34 }, 9.0, (255.0, 255.0, 255.0), 0.16);
 
     // 9. Neon gradient sliders + white-rimmed knobs + value pills
     for (i, d) in SLIDERS.iter().enumerate() {
@@ -723,7 +755,7 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
         let mut st = STATE.lock().unwrap();
         if !st.dirty { return None; }
         st.dirty = false;
-        (st.values, st.hover_btn, st.hover_close, st.hover_hk, st.binding_key, vk_name(st.hotkey_vk), st.status.clone())
+        (st.values, st.hover_btn, st.hover_close, st.hover_hk, st.binding_key, combo_name(st.hotkey_mods, st.hotkey_vk), st.status.clone())
     };
 
     unsafe {
@@ -775,7 +807,7 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
         draw_str(hdc, "by Huke", Rect { l: PAD + 2, t: 48, r: 160, b: 68 }, DT_LEFT | DT_VCENTER, COL_CYAN);
 
         SelectObject(hdc, f_sub);
-        draw_str(hdc, &format!("{hk_label} / Esc"), Rect { l: UI_W - 108, t: 14, r: UI_W - 42, b: 34 }, DT_CENTER | DT_VCENTER, COL_TEXT);
+        draw_str(hdc, &hk_label.clone(), Rect { l: UI_W - 140, t: 14, r: UI_W - 42, b: 34 }, DT_CENTER | DT_VCENTER, COL_TEXT);
 
         SelectObject(hdc, f_label);
         draw_str(hdc, "×", close_rect(), DT_CENTER | DT_VCENTER, if hover_close { COL_TEXT } else { COL_MUTED });

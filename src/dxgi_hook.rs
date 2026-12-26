@@ -84,6 +84,7 @@ unsafe extern "system" {
 
     fn GetCursorPos(pt: *mut Point) -> i32;
     fn ScreenToClient(h: Hwnd, pt: *mut Point) -> i32;
+    fn GetAsyncKeyState(vk: i32) -> i16;
 }
 #[cfg_attr(windows, link(name = "kernel32"))]
 unsafe extern "system" {
@@ -647,12 +648,26 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
     let vh = VIEW_H.load(Ordering::Relaxed) as i32;
     match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN if ui::is_binding_key() && (lp & (1 << 30)) == 0 => {
-            ui::capture_hotkey(wp);
+            let mut mods = 0u8;
+            unsafe {
+                if (GetAsyncKeyState(0x11) as u16 & 0x8000) != 0 { mods |= ui::MOD_CTRL; }
+                if (GetAsyncKeyState(0x12) as u16 & 0x8000) != 0 { mods |= ui::MOD_ALT; }
+                if (GetAsyncKeyState(0x10) as u16 & 0x8000) != 0 { mods |= ui::MOD_SHIFT; }
+            }
+            ui::capture_hotkey(mods, wp);
             return 0;
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if wp == ui::hotkey_vk() && (lp & (1 << 30)) == 0 => {
-            ui::toggle(vw, vh);
-            // Do not swallow F10 so LMB's menu opens and closes right alongside ViceWide.
+        WM_KEYDOWN | WM_SYSKEYDOWN if (lp & (1 << 30)) == 0 => {
+            let mut mods = 0u8;
+            unsafe {
+                if (GetAsyncKeyState(0x11) as u16 & 0x8000) != 0 { mods |= ui::MOD_CTRL; }
+                if (GetAsyncKeyState(0x12) as u16 & 0x8000) != 0 { mods |= ui::MOD_ALT; }
+                if (GetAsyncKeyState(0x10) as u16 & 0x8000) != 0 { mods |= ui::MOD_SHIFT; }
+            }
+            let (hm, hk) = ui::hotkey_combo();
+            if mods == hm && wp == hk {
+                ui::toggle(vw, vh);
+            }
         }
         WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => {
             SWALLOW_ESC_UP.store(true, Ordering::Release);
