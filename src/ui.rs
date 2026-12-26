@@ -3,7 +3,7 @@
 #![allow(unsafe_code, non_snake_case)]
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -350,6 +350,8 @@ fn update_slider_from_x(st: &mut UiState, i: usize, lx: i32) {
 }
 
 static LOADING_SEEN: AtomicBool = AtomicBool::new(false);
+static LAST_VW: AtomicI32 = AtomicI32::new(0);
+static LAST_VH: AtomicI32 = AtomicI32::new(0);
 
 pub fn loading_seen_ptr() -> usize {
     (&LOADING_SEEN as *const AtomicBool) as usize
@@ -362,13 +364,13 @@ pub fn toast_glow() -> Option<(f32, f32)> {
         return None;
     }
     let secs = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-    if secs >= 6.0 {
+    if secs >= 6.5 {
         st.toast_done = true;
         st.dirty = true;
         return None;
     }
     let fade_in = (secs / 0.45).clamp(0.0, 1.0);
-    let fade_out = ((6.0 - secs) / 1.4).clamp(0.0, 1.0);
+    let fade_out = ((6.5 - secs) / 1.3).clamp(0.0, 1.0);
     let a = (fade_in * fade_out).clamp(0.0, 1.0);
     Some((secs, a))
 }
@@ -385,7 +387,7 @@ pub fn should_render() -> bool {
     }
     let start = *st.toast_start.get_or_insert_with(Instant::now);
     let secs = start.elapsed().as_secs_f32();
-    if secs >= 6.0 {
+    if secs >= 6.5 {
         st.toast_done = true;
         st.dirty = true;
         return false;
@@ -823,20 +825,20 @@ unsafe fn draw_str(hdc: *mut c_void, text: &str, mut r: Rect, fmt: u32, color: u
 
 /// Returns fresh RGBA8 pixels (UI_W * UI_H * 4) whenever the UI needs re-uploading.
 pub fn take_dirty_rgba() -> Option<Vec<u8>> {
-    let (visible, toast_alpha, hk_label, dirty) = {
+    let (visible, toast_secs, toast_alpha, hk_label, dirty) = {
         let mut st = STATE.lock().unwrap();
         if !st.loaded { load_from_ini(&mut st); }
-        let alpha = if !st.visible && !st.toast_done && LOADING_SEEN.load(Ordering::Acquire) {
-            let secs = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-            ((secs / 0.45).clamp(0.0, 1.0) * ((6.0 - secs) / 1.4).clamp(0.0, 1.0)).clamp(0.0, 1.0)
-        } else { 0.0 };
+        let (secs, alpha) = if !st.visible && !st.toast_done && LOADING_SEEN.load(Ordering::Acquire) {
+            let s = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+            (s, ((s / 0.45).clamp(0.0, 1.0) * ((6.5 - s) / 1.3).clamp(0.0, 1.0)).clamp(0.0, 1.0))
+        } else { (0.0, 0.0) };
         let d = st.dirty || (!st.visible && alpha > 0.0);
         if !st.visible && alpha > 0.0 { st.dirty = false; }
-        (st.visible, alpha, combo_name(st.hotkey_mods, st.hotkey_vk), d)
+        (st.visible, secs, alpha, combo_name(st.hotkey_mods, st.hotkey_vk), d)
     };
     if !visible && toast_alpha > 0.0 {
         if !dirty { return None; }
-        return Some(unsafe { render_toast_rgba(&hk_label, toast_alpha) });
+        return Some(unsafe { render_toast_rgba(&hk_label, toast_secs, toast_alpha) });
     }
     let (values, hover_btn, hover_close, hover_hk, binding_key, hk_label, status) = {
         let mut st = STATE.lock().unwrap();
@@ -970,9 +972,18 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
     }
 }
 
-unsafe fn render_toast_rgba(hk_label: &str, alpha_mul: f32) -> Vec<u8> {
-    const TW: i32 = 272;
-    const TH: i32 = 58;
+fn aspect_label(w: i32, h: i32) -> &'static str {
+    let r = w as f32 / h.max(1) as f32;
+    if (r - 32.0 / 9.0).abs() < 0.2 { "32:9" }
+    else if (r - 21.0 / 9.0).abs() < 0.2 { "21:9" }
+    else if (r - 16.0 / 9.0).abs() < 0.12 { "16:9" }
+    else if (r - 16.0 / 10.0).abs() < 0.1 { "16:10" }
+    else { "custom" }
+}
+
+unsafe fn render_toast_rgba(hk_label: &str, secs: f32, alpha_mul: f32) -> Vec<u8> {
+    const TW: i32 = 336;
+    const TH: i32 = 102;
     let n = (UI_W * UI_H) as usize;
     let mut out = vec![0u8; n * 4];
     unsafe {
@@ -1003,7 +1014,15 @@ unsafe fn render_toast_rgba(hk_label: &str, alpha_mul: f32) -> Vec<u8> {
         let old_bm = SelectObject(hdc, hbm);
         let bgra = std::slice::from_raw_parts_mut(bits as *mut u8, n * 4);
         let card = Rect { l: 0, t: 0, r: TW, b: TH };
-        fill_round_rect(bgra, card, 9.0, (22.0, 12.0, 38.0), 1.0);
+        fill_round_rect(bgra, card, 10.0, (20.0, 11.0, 34.0), 1.0);
+        // Subtle sunset header wash matching main menu
+        for y in 0..48 {
+            let t = y as f32 / 48.0;
+            let r = 46.0 * (1.0 - t) + 20.0 * t;
+            let g = 14.0 * (1.0 - t) + 11.0 * t;
+            let b = 62.0 * (1.0 - t) + 34.0 * t;
+            for x in 4..(TW - 2) { blend_px(bgra, x, y, r, g, b, 0.72); }
+        }
         // Left neon cyan -> hot pink accent bar
         for y in 6..(TH - 6) {
             let t = (y - 6) as f32 / (TH - 12).max(1) as f32;
@@ -1012,23 +1031,58 @@ unsafe fn render_toast_rgba(hk_label: &str, alpha_mul: f32) -> Vec<u8> {
             let b = 246.0 + (158.0 - 246.0) * t;
             for x in 0..4 { blend_px(bgra, x, y, r, g, b, 1.0); }
         }
-        stroke_round_rect(bgra, card, 9.0, (255.0, 77.0, 158.0), 0.45);
+        // Cyan -> hot pink divider hairline below header
+        for x in 14..(TW - 14) {
+            let t = (x - 14) as f32 / (TW - 28).max(1) as f32;
+            let r = 54.0 + (255.0 - 54.0) * t;
+            let g = 249.0 + (77.0 - 249.0) * t;
+            let b = 246.0 + (158.0 - 246.0) * t;
+            blend_px(bgra, x, 50, r, g, b, 0.55);
+        }
+        stroke_round_rect(bgra, card, 10.0, (255.0, 77.0, 158.0), 0.45);
 
         let face = wide("Segoe UI");
-        let f_title = CreateFontW(-14, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
-        let f_sub = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_title = CreateFontW(-20, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_by = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_status = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+        let f_sub = CreateFontW(-11, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
         SetBkMode(hdc, TRANSPARENT);
         let old_f = SelectObject(hdc, f_title);
-        draw_str(hdc, "ViceWide by Huke", Rect { l: 14, t: 7, r: TW - 10, b: 30 }, DT_LEFT | DT_VCENTER, COL_TEXT);
+
+        // ViceWide with subtle pink drop shadow (matching main menu)
+        draw_str(hdc, "ViceWide", Rect { l: 16, t: 8, r: 220, b: 34 }, DT_LEFT | DT_VCENTER, COL_PINK);
+        draw_str(hdc, "ViceWide", Rect { l: 14, t: 6, r: 220, b: 32 }, DT_LEFT | DT_VCENTER, COL_TEXT);
+
+        SelectObject(hdc, f_by);
+        draw_str(hdc, "by Huke", Rect { l: 16, t: 29, r: 160, b: 47 }, DT_LEFT | DT_VCENTER, COL_CYAN);
+
         SelectObject(hdc, f_sub);
-        draw_str(hdc, &format!("Press {hk_label} to open menu"), Rect { l: 14, t: 30, r: TW - 10, b: 51 }, DT_LEFT | DT_VCENTER, COL_CYAN);
+        draw_str(hdc, concat!("v", env!("CARGO_PKG_VERSION")), Rect { l: TW - 70, t: 10, r: TW - 14, b: 28 }, DT_CENTER | DT_VCENTER, 0x008A7A9C);
+
+        SelectObject(hdc, f_status);
+        let (vw, vh) = (LAST_VW.load(Ordering::Relaxed), LAST_VH.load(Ordering::Relaxed));
+        let (status_line, status_col) = if secs < 2.8 || vw <= 0 || vh <= 0 {
+            let dots = match ((secs * 2.5) as usize) % 4 {
+                0 => "",
+                1 => ".",
+                2 => "..",
+                _ => "...",
+            };
+            (format!("Detecting monitor size{dots}"), COL_CORAL)
+        } else {
+            (format!("{vw} x {vh}  ({})", aspect_label(vw, vh)), COL_CYAN)
+        };
+        draw_str(hdc, &status_line, Rect { l: 14, t: 56, r: TW - 14, b: 76 }, DT_LEFT | DT_VCENTER, status_col);
+
+        SelectObject(hdc, f_sub);
+        draw_str(hdc, &format!("Press {hk_label} to open menu"), Rect { l: 14, t: 76, r: TW - 14, b: 94 }, DT_LEFT | DT_VCENTER, COL_MUTED);
         GdiFlush();
 
         let src = std::slice::from_raw_parts(bits as *const u8, n * 4);
         for y in 0..TH {
             for x in 0..TW {
                 let i = (y * UI_W + x) as usize * 4;
-                let a = (238.0 * alpha_mul).round().clamp(0.0, 255.0) as u8;
+                let a = (242.0 * alpha_mul).round().clamp(0.0, 255.0) as u8;
                 out[i]     = src[i + 2];
                 out[i + 1] = src[i + 1];
                 out[i + 2] = src[i];
@@ -1037,6 +1091,8 @@ unsafe fn render_toast_rgba(hk_label: &str, alpha_mul: f32) -> Vec<u8> {
         }
         SelectObject(hdc, old_f);
         DeleteObject(f_title);
+        DeleteObject(f_by);
+        DeleteObject(f_status);
         DeleteObject(f_sub);
         SelectObject(hdc, old_bm);
         DeleteObject(hbm);
