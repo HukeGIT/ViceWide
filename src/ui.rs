@@ -3,6 +3,7 @@
 #![allow(unsafe_code, non_snake_case)]
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -348,6 +349,30 @@ fn update_slider_from_x(st: &mut UiState, i: usize, lx: i32) {
     }
 }
 
+static LOADING_SEEN: AtomicBool = AtomicBool::new(false);
+
+pub fn loading_seen_ptr() -> usize {
+    (&LOADING_SEEN as *const AtomicBool) as usize
+}
+
+/// Returns (elapsed_secs, alpha) while the launch toast + edge glow should be drawn.
+pub fn toast_glow() -> Option<(f32, f32)> {
+    let mut st = STATE.lock().unwrap();
+    if st.visible || st.toast_done || !LOADING_SEEN.load(Ordering::Acquire) {
+        return None;
+    }
+    let secs = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+    if secs >= 6.0 {
+        st.toast_done = true;
+        st.dirty = true;
+        return None;
+    }
+    let fade_in = (secs / 0.45).clamp(0.0, 1.0);
+    let fade_out = ((6.0 - secs) / 1.4).clamp(0.0, 1.0);
+    let a = (fade_in * fade_out).clamp(0.0, 1.0);
+    Some((secs, a))
+}
+
 pub fn should_render() -> bool {
     let mut st = STATE.lock().unwrap();
     if !st.loaded { load_from_ini(&mut st); }
@@ -355,7 +380,9 @@ pub fn should_render() -> bool {
         st.toast_done = true;
         return true;
     }
-    if st.toast_done { return false; }
+    if st.toast_done || !LOADING_SEEN.load(Ordering::Acquire) {
+        return false;
+    }
     let start = *st.toast_start.get_or_insert_with(Instant::now);
     let secs = start.elapsed().as_secs_f32();
     if secs >= 6.0 {
@@ -799,11 +826,11 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
     let (visible, toast_alpha, hk_label, dirty) = {
         let mut st = STATE.lock().unwrap();
         if !st.loaded { load_from_ini(&mut st); }
-        let alpha = if !st.visible && !st.toast_done {
+        let alpha = if !st.visible && !st.toast_done && LOADING_SEEN.load(Ordering::Acquire) {
             let secs = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-            if secs < 5.0 { 1.0 } else { (6.0 - secs).clamp(0.0, 1.0) }
+            ((secs / 0.45).clamp(0.0, 1.0) * ((6.0 - secs) / 1.4).clamp(0.0, 1.0)).clamp(0.0, 1.0)
         } else { 0.0 };
-        let d = st.dirty || (!st.visible && alpha > 0.0 && alpha < 1.0);
+        let d = st.dirty || (!st.visible && alpha > 0.0);
         if !st.visible && alpha > 0.0 { st.dirty = false; }
         (st.visible, alpha, combo_name(st.hotkey_mods, st.hotkey_vk), d)
     };

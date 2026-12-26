@@ -189,7 +189,7 @@ struct SwapChainDesc1 {
 #[repr(C)] struct Scissor { l: i32, t: i32, r: i32, b: i32 }
 
 const HLSL_SRC: &[u8] = b"\
-cbuffer Rect : register(b0) { float4 r; };
+cbuffer Rect : register(b0) { float4 r; float4 glow; };
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
 struct VOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -202,6 +202,27 @@ VOut VSMain(uint id : SV_VertexID) {
     return o;
 }
 float4 PSMain(VOut i) : SV_Target {
+    if (glow.w > 0.5) {
+        float2 p = i.uv;
+        float2 d = min(p, 1.0 - p);
+        float edge = min(d.x * glow.z, d.y);
+        float core = exp(-edge * 95.0) * 0.95;
+        float halo = exp(-edge * 16.0) * 0.52;
+        float intensity = (core + halo) * glow.y;
+        float2 c = (p - 0.5) * float2(glow.z, 1.0);
+        float ang = atan2(c.y, c.x) / 6.2831853 + 0.5;
+        float phase = frac(ang - glow.x * 0.85);
+        float3 c1 = float3(0.21, 0.98, 0.96);
+        float3 c2 = float3(1.00, 0.30, 0.62);
+        float3 c3 = float3(1.00, 0.55, 0.26);
+        float3 c4 = float3(0.55, 0.23, 1.00);
+        float3 col = (phase < 0.25) ? lerp(c1, c2, phase * 4.0)
+                   : (phase < 0.50) ? lerp(c2, c3, (phase - 0.25) * 4.0)
+                   : (phase < 0.75) ? lerp(c3, c4, (phase - 0.50) * 4.0)
+                                    : lerp(c4, c1, (phase - 0.75) * 4.0);
+        float pulse = 0.75 + 0.25 * sin((ang - glow.x * 0.9) * 12.56637);
+        return float4(col * pulse, saturate(intensity));
+    }
     return tex.Sample(smp, i.uv);
 }
 \0";
@@ -341,7 +362,7 @@ impl Renderer {
         // Root signature: param 0 = 4 float constants (b0, VS), param 1 = 1 SRV table (t0, PS), static linear clamp sampler (s0)
         let range = DescRange { range_ty: 0, num: 1, base_reg: 0, reg_space: 0, offset: 0xFFFF_FFFF };
         let params = [
-            RootParam { param_ty: 1, u: RootParamUnion { consts: std::mem::ManuallyDrop::new(RootParamConst { shader_reg: 0, reg_space: 0, num_32bit: 4 }) }, vis: 1 },
+            RootParam { param_ty: 1, u: RootParamUnion { consts: std::mem::ManuallyDrop::new(RootParamConst { shader_reg: 0, reg_space: 0, num_32bit: 8 }) }, vis: 0 },
             RootParam { param_ty: 0, u: RootParamUnion { table: std::mem::ManuallyDrop::new(RootParamTable { num_ranges: 1, ranges: &range }) }, vis: 5 },
         ];
         let sampler = StaticSampler {
@@ -561,7 +582,15 @@ impl Renderer {
             set_rs(self.list, self.root_sig);
             set_heaps(self.list, 1, heaps.as_ptr());
             set_tbl(self.list, 1, gpu_handle_start(self.srv_heap));
-            set_c(self.list, 0, 4, ndc.as_ptr(), 0);
+            if let Some((t_sec, g_alpha)) = ui::toast_glow() {
+                let aspect = (vw / vh.max(1.0)).max(1.0);
+                let g8 = [-1.0f32, 1.0, 2.0, -2.0, t_sec, g_alpha, aspect, 1.0];
+                set_c(self.list, 0, 8, g8.as_ptr(), 0);
+                set_topo(self.list, 5); // TRIANGLESTRIP
+                draw(self.list, 4, 1, 0, 0);
+            }
+            let c8 = [ndc[0], ndc[1], ndc[2], ndc[3], 0.0f32, 0.0, 0.0, 0.0];
+            set_c(self.list, 0, 8, c8.as_ptr(), 0);
             set_topo(self.list, 5); // TRIANGLESTRIP
             draw(self.list, 4, 1, 0, 0);
             if ui::is_visible() && !self.cur_tex.is_null() && !self.cur_upload.is_null() {
@@ -627,7 +656,8 @@ impl Renderer {
                         -(CUR_S as f32 / vh) * 2.0,
                     ];
                     set_tbl(self.list, 1, gpu_handle_start(self.srv_heap) + self.srv_inc as u64);
-                    set_c(self.list, 0, 4, cur_ndc.as_ptr(), 0);
+                    let cc8 = [cur_ndc[0], cur_ndc[1], cur_ndc[2], cur_ndc[3], 0.0f32, 0.0, 0.0, 0.0];
+                    set_c(self.list, 0, 8, cc8.as_ptr(), 0);
                     draw(self.list, 4, 1, 0, 0);
                 }
             }

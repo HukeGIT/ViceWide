@@ -419,16 +419,31 @@ fn showall_cave() -> (Vec<u8>, usize) {
         .l("out").b(VIEW_ENTRY).b("e9").to(VIEW_UPDATE + VIEW_ENTRY.len() / 2);
     let mode_at = a.c.len();
     a.b("8b86f0000000") // mov eax, [rsi+0xf0]: the movie's scale mode
-        .b("83f803").b("7505").b("b801000000") // cmp eax, 3 (NoBorder); jne +5; mov eax, 1 (ShowAll)
+        .b("83f803").b("7505").b("e9").to(LOADING_HOOK_CAVE)
         .b("e9").to(SCALE_MODE_READ + 6);
     a.resolve();
     (a.c, mode_at)
+}
+
+const LOADING_HOOK_CAVE: usize = 0x5F40FC8; // 40 free bytes before DEVICE_SLOT (0x5F40FF0)
+
+fn loading_seen_stub() -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(hex("5048b8")); // push rax; mov rax, &LOADING_SEEN
+    b.extend((crate::ui::loading_seen_ptr() as u64).to_le_bytes());
+    b.extend(hex("c6000158")); // mov byte [rax], 1; pop rax
+    b.extend(hex("b801000000")); // mov eax, 1 (ShowAll)
+    b.push(0xe9);
+    b.extend(rel(SCALE_MODE_READ + 6, LOADING_HOOK_CAVE + b.len() + 4));
+    assert!(LOADING_HOOK_CAVE + b.len() <= DEVICE_SLOT);
+    b
 }
 
 fn loading_art() -> Vec<Patch> {
     let (cave, mode_at) = showall_cave();
     let jmp = |from: usize, to: usize, len: usize| { let mut j = vec![0xe9]; j.extend(rel(to, from + 5)); j.resize(len, 0x90); j };
     vec![
+        (LOADING_HOOK_CAVE, vec![0; loading_seen_stub().len()], loading_seen_stub()),
         (SHOWALL_CAVE, vec![0; cave.len()], cave),
         (VIEW_UPDATE, hex(VIEW_ENTRY), jmp(VIEW_UPDATE, SHOWALL_CAVE, VIEW_ENTRY.len() / 2)),
         (SCALE_MODE_READ, hex("8b86f0000000"), jmp(SCALE_MODE_READ, SHOWALL_CAVE + mode_at, 6)),
@@ -936,7 +951,7 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f
     let vh_data = b.len();
     b[vh_disp_at..vh_disp_at + 4].copy_from_slice(&rel(c + vh_data, c + vh_disp_at + 4));
     b.extend(f32b(veh_height));
-    assert!(c + b.len() <= DEVICE_SLOT, "gameplay_fov_cave ran into DEVICE_SLOT");
+    assert!(c + b.len() <= LOADING_HOOK_CAVE, "gameplay_fov_cave ran into LOADING_HOOK_CAVE");
     b
 }
 
