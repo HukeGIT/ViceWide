@@ -734,6 +734,7 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
 }
 
 unsafe fn draw_overlay_if_visible(sc: *mut c_void) {
+    crate::live::tick_camera_smooth();
     ui::set_viewport(VIEW_W.load(Ordering::Relaxed) as i32, VIEW_H.load(Ordering::Relaxed) as i32);
     if ui::should_render() && !INIT_FAILED.load(Ordering::Acquire) {
         let q = QUEUE_PTR.load(Ordering::Acquire) as *mut c_void;

@@ -54,7 +54,8 @@ pub fn set_cutscene_fov(scale: f32) -> bool {
 }
 
 pub fn set_tp_fov(scale: f32) -> bool {
-    write_f32(TP_FOV_ADDR.load(Ordering::Acquire), scale)
+    TARGET_TP_FOV.store(scale.clamp(0.5, 2.0).to_bits(), Ordering::Release);
+    true
 }
 
 pub fn set_fp_fov(scale: f32) -> bool {
@@ -62,11 +63,13 @@ pub fn set_fp_fov(scale: f32) -> bool {
 }
 
 pub fn set_veh_fov(scale: f32) -> bool {
-    write_f32(VEH_FOV_ADDR.load(Ordering::Acquire), scale)
+    TARGET_VEH_FOV.store(scale.clamp(0.5, 2.0).to_bits(), Ordering::Release);
+    true
 }
 
 pub fn set_veh_height(offset: f32) -> bool {
-    write_f32_range(VEH_HEIGHT_ADDR.load(Ordering::Acquire), offset, -1.5, 3.0)
+    TARGET_VEH_H.store(offset.clamp(-1.5, 3.0).to_bits(), Ordering::Release);
+    true
 }
 
 /// Apply all live-configurable values from Options into installed caves.
@@ -101,5 +104,44 @@ pub fn hot_reload_watcher() {
                 apply(&o);
             }
         }
+    }
+}
+
+static IN_VEH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TARGET_TP_FOV: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0f32.to_bits());
+static TARGET_VEH_FOV: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0f32.to_bits());
+static TARGET_VEH_H: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0.0f32.to_bits());
+static SMOOTH_STATE: std::sync::Mutex<(f32, f32, Option<std::time::Instant>)> = std::sync::Mutex::new((1.0, 0.0, None));
+
+pub fn in_veh_ptr() -> usize {
+    (&IN_VEH as *const std::sync::atomic::AtomicBool) as usize
+}
+
+/// Smoothly ease 3rd-person FOV and vehicle camera height when entering/exiting vehicles.
+pub fn tick_camera_smooth() {
+    let mut g = match SMOOTH_STATE.try_lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    let now = std::time::Instant::now();
+    let dt = g.2.map_or(0.016, |last| now.duration_since(last).as_secs_f32().clamp(0.0, 0.1));
+    g.2 = Some(now);
+    let in_v = IN_VEH.load(Ordering::Relaxed);
+    let t_fov = f32::from_bits(if in_v {
+        TARGET_VEH_FOV.load(Ordering::Relaxed)
+    } else {
+        TARGET_TP_FOV.load(Ordering::Relaxed)
+    });
+    let t_h = if in_v { f32::from_bits(TARGET_VEH_H.load(Ordering::Relaxed)) } else { 0.0 };
+    let k = 1.0 - (-dt * 6.5).exp();
+    let (prev_fov, prev_h) = (g.0, g.1);
+    let next_fov = if (t_fov - prev_fov).abs() < 0.0005 { t_fov } else { prev_fov + (t_fov - prev_fov) * k };
+    let next_h = if (t_h - prev_h).abs() < 0.0005 { t_h } else { prev_h + (t_h - prev_h) * k };
+    if (next_fov - prev_fov).abs() > 1e-6 || (next_h - prev_h).abs() > 1e-6 {
+        g.0 = next_fov;
+        g.1 = next_h;
+        let _ = write_f32(TP_FOV_ADDR.load(Ordering::Acquire), next_fov);
+        let _ = write_f32(VEH_FOV_ADDR.load(Ordering::Acquire), next_fov);
+        let _ = write_f32_range(VEH_HEIGHT_ADDR.load(Ordering::Acquire), next_h, -1.5, 3.0);
     }
 }

@@ -876,6 +876,9 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f
     b.extend(hex("4883b8a002000000")); // cmp qword [rax+0x2a0], 0
     b.extend(hex("0f95c0"));           // setne al
     b.extend(hex("8844244c"));         // mov [rsp+0x4c], al
+    b.extend(hex("5248ba"));           // push rdx; mov rdx, &IN_VEH
+    b.extend((crate::live::in_veh_ptr() as u64).to_le_bytes());
+    b.extend(hex("88025a"));           // mov [rdx], al; pop rdx
 
     // Call VIEW_STATE getter (0x05073C20); check [rax+0x98] (0 = 3rd person, 2 = 1st person)
     b.push(0xe8);
