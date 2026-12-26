@@ -334,18 +334,6 @@ pub fn toggle(vw: i32, vh: i32) {
     }
 }
 
-pub fn hide() -> bool {
-    let mut st = STATE.lock().unwrap();
-    if st.visible {
-        st.visible = false;
-        st.dragging_panel = false;
-        st.dragging_slider = None; st.binding_key = false;
-        true
-    } else {
-        false
-    }
-}
-
 pub fn panel_pos(vw: i32, vh: i32) -> (i32, i32) {
     let mut st = STATE.lock().unwrap();
     let cx = st.pos_x.clamp(0, (vw - UI_W).max(0));

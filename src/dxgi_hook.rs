@@ -13,8 +13,6 @@ use crate::ui::{self, UI_H, UI_W};
 
 const GWLP_WNDPROC: i32 = -4;
 const WM_KEYDOWN: u32 = 0x0100;
-const WM_KEYUP: u32 = 0x0101;
-const WM_CHAR: u32 = 0x0102;
 const WM_INPUT: u32 = 0x00FF;
 const WM_SYSKEYDOWN: u32 = 0x0104;
 const WM_MOUSEMOVE: u32 = 0x0200;
