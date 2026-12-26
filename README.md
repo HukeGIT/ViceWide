@@ -11,7 +11,7 @@ Standalone GTA VI ultrawide & camera mod for Larp More Better (LMB), with byte-s
 - **Launch toast** pinned top-left with live monitor resolution detection and subtle Vice neon edge glow
 - **Dynamic SDR/HDR swapchain detection** (`format` and `buffer_count` read directly from the swapchain)
 
-### Vodka Support
+### Experimental Vodka Support
 1. Keep Ultrawide ON in VODKA (leave fov_scale blank in ultrawide\uw-options.ini) so VODKA handles resolution and HUD.
 2. Add the dxgi.dll to the main vodka folder (next to vodka.exe), launch the game once to generate the ViceWide config.
 3. In vicewide.ini, set auto_res = false and fill at least one FOV/height value (e.g. thirdperson_fov_scale = 1.05), then launch.
