@@ -24,7 +24,6 @@ const WM_LBUTTONDBLCLK: u32 = 0x0203;
 #[repr(C)] struct Point { x: i32, y: i32 }
 const CUR_S: i32 = 16;
 const CUR_PITCH: usize = 256;
-const VK_ESCAPE: usize = 0x1B;
 
 static ORIG_CREATE_SC_HWND: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PRESENT: AtomicUsize = AtomicUsize::new(0);
@@ -33,7 +32,6 @@ static ORIG_RESIZE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_WNDPROC: AtomicUsize = AtomicUsize::new(0);
 static HOOKED_FACTORY: AtomicBool = AtomicBool::new(false);
 static HOOKED_SC: AtomicBool = AtomicBool::new(false);
-static SWALLOW_ESC_UP: AtomicBool = AtomicBool::new(false);
 static GAME_HWND: AtomicUsize = AtomicUsize::new(0);
 static VIEW_W: AtomicUsize = AtomicUsize::new(1920);
 static VIEW_H: AtomicUsize = AtomicUsize::new(1080);
@@ -672,12 +670,6 @@ unsafe extern "system" fn hook_wndproc(hwnd: Hwnd, msg: u32, wp: usize, lp: isiz
                 if ui::is_visible() { unsafe { ClipCursor(std::ptr::null()) }; }
             }
         }
-        WM_KEYDOWN if wp == VK_ESCAPE && ui::hide() => {
-            SWALLOW_ESC_UP.store(true, Ordering::Release);
-            return 0;
-        }
-        WM_KEYUP if wp == VK_ESCAPE && (SWALLOW_ESC_UP.swap(false, Ordering::AcqRel) || ui::hide()) => return 0,
-        WM_CHAR if wp == VK_ESCAPE && SWALLOW_ESC_UP.load(Ordering::Acquire) => return 0,
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if ui::is_visible() => {
             let mx = (lp & 0xFFFF) as i16 as i32;
             let my = ((lp >> 16) & 0xFFFF) as i16 as i32;

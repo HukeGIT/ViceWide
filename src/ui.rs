@@ -129,7 +129,7 @@ static STATE: Mutex<UiState> = Mutex::new(UiState {
     hover_hk: false,
     binding_key: false,
     hotkey_mods: 0,
-    hotkey_vk: 0x79,
+    hotkey_vk: 0x7B,
     status: String::new(),
 });
 
@@ -397,7 +397,7 @@ pub fn on_mouse_down(mx: i32, my: i32) -> bool {
                         st.values[j] = d.default;
                         apply_slider_value(j, d.default);
                     }
-                    st.hotkey_mods = 0; st.hotkey_vk = 0x79; log::info("overlay: reset settings to defaults");
+                    st.hotkey_mods = 0; st.hotkey_vk = 0x7B; log::info("overlay: reset settings to defaults");
                     st.status = "Reset to defaults (Save to keep)".to_string();
                 }
                 _ => {}
