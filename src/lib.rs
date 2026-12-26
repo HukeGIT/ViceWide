@@ -2,6 +2,7 @@
 //! Options (vicewide.ini, created on first start next to dxgi.dll).
 #![allow(unsafe_code)]
 mod live;
+mod overlay;
 mod log;
 mod options;
 mod patches;
@@ -79,6 +80,7 @@ pub unsafe extern "system" fn DllMain(_h: *mut c_void, reason: u32, _r: *mut c_v
             let o2 = o.clone();
             std::thread::spawn(move || patches::memory_patcher(o2));
             std::thread::spawn(live::hot_reload_watcher);
+        overlay::spawn();
         }
         if o.borderless != options::Borderless::Off {
             let (mode, res) = (o.borderless, o.res);

@@ -433,3 +433,33 @@ mod tests {
         assert!(parse("safezone_min_y = 1.0\n").safezone_min_y.is_none(), "above max");
     }
 }
+
+pub fn read_key_i32(key: &str) -> Option<i32> {
+    let text = std::fs::read_to_string(ini_path()).ok()?;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("//") || t.starts_with('#') || t.starts_with(';') { continue; }
+        if let Some((k, v)) = t.split_once('=') && k.trim().eq_ignore_ascii_case(key) {
+            return v.trim().parse::<i32>().ok();
+        }
+    }
+    None
+}
+
+/// Updates or appends key = value lines in vicewide.ini while preserving all comments and other keys.
+pub fn save_keys(pairs: &[(&str, String)]) -> std::io::Result<()> {
+    let path = ini_path();
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = existing.lines().map(String::from).collect();
+    for (k, v) in pairs {
+        if let Some(line) = lines.iter_mut().find(|l| {
+            let t = l.trim();
+            !t.starts_with("//") && t.split_once('=').is_some_and(|(lk, _)| lk.trim().eq_ignore_ascii_case(k))
+        }) {
+            *line = format!("{k} = {v}");
+        } else {
+            lines.push(format!("{k} = {v}"));
+        }
+    }
+    std::fs::write(path, lines.join("\n") + "\n")
+}
