@@ -216,12 +216,12 @@ float4 PSMain(VOut i) : SV_Target {
         else if (edge == right_d) s = (w + p.y) / perim;
         else if (edge == bot_d)   s = (w + 1.0 + (1.0 - p.x) * w) / perim;
         else                      s = (2.0 * w + 1.0 + (1.0 - p.y)) / perim;
-        float head = frac(glow.x / 2.6);
+        float head = frac(glow.x / 2.3);
         float behind = frac(head - s);
         float trail = exp(-behind * 11.0) * smoothstep(0.42, 0.0, behind);
         float core = exp(-edge * 170.0) * 0.90;
         float halo = exp(-edge * 34.0) * 0.28;
-        float lap = smoothstep(0.0, 0.20, glow.x) * smoothstep(3.3, 2.2, glow.x);
+        float lap = smoothstep(0.0, 0.20, glow.x) * smoothstep(5.4, 4.3, glow.x);
         float intensity = (core + halo) * trail * lap;
         float phase = frac(s * 2.0 - glow.x * 0.55);
         float3 c1 = float3(0.21, 0.98, 0.96);

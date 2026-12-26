@@ -132,6 +132,7 @@ struct UiState {
     hotkey_vk: usize,
     status: String,
     toast_start: Option<Instant>,
+    gameplay_at: Option<Instant>,
     toast_done: bool,
 }
 
@@ -154,6 +155,7 @@ static STATE: Mutex<UiState> = Mutex::new(UiState {
     hotkey_vk: 0x7B,
     status: String::new(),
     toast_start: None,
+    gameplay_at: None,
     toast_done: false,
 });
 
@@ -350,6 +352,7 @@ fn update_slider_from_x(st: &mut UiState, i: usize, lx: i32) {
 }
 
 static LOADING_SEEN: AtomicBool = AtomicBool::new(false);
+static GAMEPLAY_READY: AtomicBool = AtomicBool::new(false);
 static LAST_VW: AtomicI32 = AtomicI32::new(0);
 static LAST_VH: AtomicI32 = AtomicI32::new(0);
 
@@ -357,22 +360,21 @@ pub fn loading_seen_ptr() -> usize {
     (&LOADING_SEEN as *const AtomicBool) as usize
 }
 
-/// Returns (elapsed_secs, alpha) while the launch toast + edge glow should be drawn.
+pub fn gameplay_ready_ptr() -> usize {
+    (&GAMEPLAY_READY as *const AtomicBool) as usize
+}
+
+/// Returns (elapsed_secs, alpha) while the 2-lap perimeter comet glow should be drawn.
 pub fn toast_glow() -> Option<(f32, f32)> {
     let mut st = STATE.lock().unwrap();
     if st.visible || st.toast_done || !LOADING_SEEN.load(Ordering::Acquire) {
         return None;
     }
     let secs = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-    if secs >= 6.5 {
-        st.toast_done = true;
-        st.dirty = true;
+    if secs >= 5.6 {
         return None;
     }
-    let fade_in = (secs / 0.45).clamp(0.0, 1.0);
-    let fade_out = ((6.5 - secs) / 1.3).clamp(0.0, 1.0);
-    let a = (fade_in * fade_out).clamp(0.0, 1.0);
-    Some((secs, a))
+    Some((secs, 1.0))
 }
 
 pub fn should_render() -> bool {
@@ -385,12 +387,14 @@ pub fn should_render() -> bool {
     if st.toast_done || !LOADING_SEEN.load(Ordering::Acquire) {
         return false;
     }
-    let start = *st.toast_start.get_or_insert_with(Instant::now);
-    let secs = start.elapsed().as_secs_f32();
-    if secs >= 6.5 {
-        st.toast_done = true;
-        st.dirty = true;
-        return false;
+    st.toast_start.get_or_insert_with(Instant::now);
+    if GAMEPLAY_READY.load(Ordering::Acquire) {
+        let gp_secs = st.gameplay_at.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+        if gp_secs >= 4.5 {
+            st.toast_done = true;
+            st.dirty = true;
+            return false;
+        }
     }
     true
 }
@@ -825,20 +829,27 @@ unsafe fn draw_str(hdc: *mut c_void, text: &str, mut r: Rect, fmt: u32, color: u
 
 /// Returns fresh RGBA8 pixels (UI_W * UI_H * 4) whenever the UI needs re-uploading.
 pub fn take_dirty_rgba() -> Option<Vec<u8>> {
-    let (visible, toast_secs, toast_alpha, hk_label, dirty) = {
+    let (visible, toast_secs, toast_ready, toast_alpha, hk_label, dirty) = {
         let mut st = STATE.lock().unwrap();
         if !st.loaded { load_from_ini(&mut st); }
-        let (secs, alpha) = if !st.visible && !st.toast_done && LOADING_SEEN.load(Ordering::Acquire) {
+        let (secs, ready, alpha) = if !st.visible && !st.toast_done && LOADING_SEEN.load(Ordering::Acquire) {
             let s = st.toast_start.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-            (s, ((s / 0.45).clamp(0.0, 1.0) * ((6.5 - s) / 1.3).clamp(0.0, 1.0)).clamp(0.0, 1.0))
-        } else { (0.0, 0.0) };
+            let fade_in = (s / 0.45).clamp(0.0, 1.0);
+            if GAMEPLAY_READY.load(Ordering::Acquire) {
+                let gp = st.gameplay_at.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+                let fade_out = ((4.5 - gp) / 1.2).clamp(0.0, 1.0);
+                (s, true, (fade_in * fade_out).clamp(0.0, 1.0))
+            } else {
+                (s, false, fade_in)
+            }
+        } else { (0.0, false, 0.0) };
         let d = st.dirty || (!st.visible && alpha > 0.0);
         if !st.visible && alpha > 0.0 { st.dirty = false; }
-        (st.visible, secs, alpha, combo_name(st.hotkey_mods, st.hotkey_vk), d)
+        (st.visible, secs, ready, alpha, combo_name(st.hotkey_mods, st.hotkey_vk), d)
     };
     if !visible && toast_alpha > 0.0 {
         if !dirty { return None; }
-        return Some(unsafe { render_toast_rgba(&hk_label, toast_secs, toast_alpha) });
+        return Some(unsafe { render_toast_rgba(&hk_label, toast_secs, toast_ready, toast_alpha) });
     }
     let (values, hover_btn, hover_close, hover_hk, binding_key, hk_label, status) = {
         let mut st = STATE.lock().unwrap();
@@ -981,7 +992,7 @@ fn aspect_label(w: i32, h: i32) -> &'static str {
     else { "custom" }
 }
 
-unsafe fn render_toast_rgba(hk_label: &str, secs: f32, alpha_mul: f32) -> Vec<u8> {
+unsafe fn render_toast_rgba(hk_label: &str, secs: f32, ready: bool, alpha_mul: f32) -> Vec<u8> {
     const TW: i32 = 336;
     const TH: i32 = 102;
     let n = (UI_W * UI_H) as usize;
@@ -1061,7 +1072,7 @@ unsafe fn render_toast_rgba(hk_label: &str, secs: f32, alpha_mul: f32) -> Vec<u8
 
         SelectObject(hdc, f_status);
         let (vw, vh) = (LAST_VW.load(Ordering::Relaxed), LAST_VH.load(Ordering::Relaxed));
-        let (status_line, status_col) = if secs < 2.8 || vw <= 0 || vh <= 0 {
+        let (status_line, status_col) = if !ready || vw <= 0 || vh <= 0 {
             let dots = match ((secs * 2.5) as usize) % 4 {
                 0 => "",
                 1 => ".",

@@ -867,6 +867,11 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f
     b.extend(hex("80b85e02000000")); // cmp byte [rax+0x25e], 0
     b.extend(hex("0f85")); let jne_f2 = b.len(); b.extend([0; 4]);
 
+    // Signal UI toast that gameplay has actually loaded in
+    b.extend(hex("5048b8")); // push rax; mov rax, &GAMEPLAY_READY
+    b.extend((crate::ui::gameplay_ready_ptr() as u64).to_le_bytes());
+    b.extend(hex("c6000158")); // mov byte [rax], 1; pop rax
+
     // Save in-vehicle flag ([gp+0x2a0] != 0) across CAM_VIEW_STATE_FN call
     b.extend(hex("4883b8a002000000")); // cmp qword [rax+0x2a0], 0
     b.extend(hex("0f95c0"));           // setne al
