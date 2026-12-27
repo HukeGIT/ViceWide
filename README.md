@@ -1,28 +1,41 @@
 # ViceWide
 
-Standalone GTA VI ultrawide & camera mod for Larp More Better (LMB), with byte-signature detection and an in-game D3D12 menu.
+Standalone GTA VI ultrawide, HUD, and camera mod for **Larp More Better (LMB 0.8.1 & 0.9.1)** — a single drop-in DLL with automatic byte-signature detection and an in-game D3D12 menu.
+
+> [!WARNING]
+> **LMB 0.9.1 users:** place `dxgi.dll` in your **LMB root folder** (where the launcher executable lives), not `bin`. It will not load from `bin` on 0.9.1. On LMB 0.8.1, keep it in your `bin` folder.
 
 ### Highlights
-- **Automatic ultrawide resolution & aspect ratio** (`auto_res = true` or custom `res_x` / `res_y`)
+- **True ultrawide resolution & aspect ratio:** automatic detection (`auto_res = true`) or custom `res_x` / `res_y` — no stretching or black bars
+- **LMB 0.8.1 & 0.9.1 pause map support:** overrides LMB 0.9.1's Series S UI override so the pause map, cursor ring, icons, and labels align 1:1 on ultrawide
 - **In-game Vice City D3D12 menu** (default **`F12`**, live-rebindable hotkey) with grouped **FOV**, **CAMERA**, and **HUD** sections
-- **Live sliders:** Third-Person FOV, First-Person FOV, Vehicle FOV, Cutscene FOV, Vehicle Cam Height
-- **HUD scaling & safe zones:** adjustable `hud_scale` (restart required) and per-axis Safe Zone Min X/Y floor overrides so you can center the HUD on `21:9` / `32:9` displays
+- **Live sliders:** Third-Person FOV, First-Person FOV, Vehicle FOV, Cutscene FOV, Vehicle Cam Height, and Safe Zone Min X/Y (applies live on HUD/menu reopen, edge-to-edge at max)
+- **HUD scaling:** adjustable `hud_scale` (restart required) with properly scaled pause-map blips and city labels below `0.9`
+- **World-space prompt & picker fix:** keeps closed interaction prompts and open item pickers anchored in world space when using narrow safe zones
 - **Smooth camera interpolation** for FOV and vehicle camera height when entering/exiting vehicles
-- **Launch toast** pinned top-left with live monitor resolution detection and subtle Vice neon edge glow
+- **Launch toast** pinned top-left with live monitor resolution detection and smoothed Vice neon edge glow
 - **Dynamic SDR/HDR swapchain detection** (`format` and `buffer_count` read directly from the swapchain)
 
-### Experimental Vodka Support
-1. Keep Ultrawide ON in VODKA (leave fov_scale blank in ultrawide\uw-options.ini) so VODKA handles resolution and HUD.
-2. Add the dxgi.dll to the main vodka folder (next to vodka.exe), launch the game once to generate the ViceWide config.
-3. In vicewide.ini, set auto_res = false and fill at least one FOV/height value (e.g. thirdperson_fov_scale = 1.05), then launch.
+### Install
+1. Download the latest zip from [Releases](https://github.com/HukeGIT/ViceWide/releases).
+2. Extract `dxgi.dll` into:
+   - **LMB 0.8.1:** your LMB `bin` folder
+   - **LMB 0.9.1:** your LMB root folder (next to the launcher executable)
+3. Launch the game and press **`F12`** in-game to open the menu. `vicewide.ini` and `vicewide.log` are generated automatically.
 
-You get the F12 menu, all live FOV sliders and Vehicle Cam Height. HUD Scale and Safe Zone sliders are LMB-only. Set hud_scale in VODKA's own uw-options.ini instead.
+### Experimental Vodka Support
+1. Keep Ultrawide ON in VODKA (leave `fov_scale` blank in `ultrawide\uw-options.ini`) so VODKA handles resolution and HUD.
+2. Add `dxgi.dll` to the main VODKA folder (next to `vodka.exe`) and launch the game once to generate `vicewide.ini`.
+3. In `vicewide.ini`, set `auto_res = false` and fill at least one FOV or camera height value (e.g. `thirdperson_fov_scale = 1.05`), then launch.
+
+You get the `F12` menu, all live FOV sliders, and Vehicle Cam Height. HUD Scale and Safe Zone sliders are LMB-only — set `hud_scale` in VODKA's `uw-options.ini` instead.
 
 ### Screenshots
 
 **In-Game Menu (`F12`)**
 
-<img width="394" height="634" alt="Screenshot_565" src="https://github.com/user-attachments/assets/539c35c9-92d7-4cd0-a290-ae88c933d6ce" />
+<img width="388" height="628" alt="Screenshot_632" src="https://github.com/user-attachments/assets/af8582b7-711f-4038-8ff6-a3dbcefa780f" />
+
 
 **Third-Person FOV (Setting 1 vs. Setting 2)**
 
@@ -40,11 +53,6 @@ You get the F12 menu, all live FOV sliders and Vehicle Cam Height. HUD Scale and
 
 <img width="2560" height="720" alt="Screenshot_569" src="https://github.com/user-attachments/assets/c396974e-4271-4723-b2bd-489d85cc0427" />
 
-### Install
-1. Drop `dxgi.dll` from the zip into `Larp MB\bin\dxgi.dll`.
-2. Launch the game. Press **`F12`** in-game to open the menu (`vicewide.ini` and `vicewide.log` are generated automatically).
+---
 
-### Known Issues
-- Setting `hud_scale` below `0.9` on `32:9` displays can make pause-menu map icons appear large relative to the map frame. Workaround: use `hud_scale = 0.9` or `1.0`.
-
-*MIT Licensed. Based in part on [outcome/VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) (`Copyright (c) 2026 PicaroDL`). See `LICENSE` and `THIRD_PARTY_NOTICES.md`.*
+*Verified live on both LMB 0.8.1 and LMB 0.9.1 (`5120x1440`). MIT Licensed. Based in part on [outcome/VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) (`Copyright (c) 2026 PicaroDL`). See `LICENSE` and `THIRD_PARTY_NOTICES.md`.*
