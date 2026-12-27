@@ -13,6 +13,40 @@ static FP_FOV_ADDR: AtomicUsize = AtomicUsize::new(0);
 static VEH_FOV_ADDR: AtomicUsize = AtomicUsize::new(0);
 static VEH_HEIGHT_ADDR: AtomicUsize = AtomicUsize::new(0);
 
+static SAFEZONE_CAVE_ADDR: AtomicUsize = AtomicUsize::new(0);
+static SAFEZONE_LIVE_ADDR: AtomicUsize = AtomicUsize::new(0);
+
+pub fn register_safezone_live(addr: usize) {
+    SAFEZONE_LIVE_ADDR.store(addr, Ordering::Release);
+}
+static SAFEZONE_MIN_ADDR: AtomicUsize = AtomicUsize::new(0);
+static CUR_SZ_X: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f6e147b);
+static CUR_SZ_Y: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f6e147b);
+
+pub fn register_safezone_addrs(cave: usize, min_data: usize, min_x: f32, min_y: f32) {
+    SAFEZONE_CAVE_ADDR.store(cave, Ordering::Release);
+    SAFEZONE_MIN_ADDR.store(min_data, Ordering::Release);
+    CUR_SZ_X.store(min_x.clamp(0.1, 0.93).to_bits(), Ordering::Release);
+    CUR_SZ_Y.store(min_y.clamp(0.1, 0.93).to_bits(), Ordering::Release);
+}
+
+
+fn write_safezone_slots() -> bool {
+    let (cave, min_data) = (SAFEZONE_CAVE_ADDR.load(Ordering::Acquire), SAFEZONE_MIN_ADDR.load(Ordering::Acquire));
+    if cave == 0 || min_data == 0 { return false; }
+    let mx = f32::from_bits(CUR_SZ_X.load(Ordering::Acquire));
+    let my = f32::from_bits(CUR_SZ_Y.load(Ordering::Acquire));
+    write_f32_range(cave, mx, 0.1, 0.93) && write_f32_range(cave + 4, my, 0.1, 0.93)
+        && write_f32_range(cave + 0x10, mx.min(0.70), 0.1, 0.70)
+        && write_f32_range(cave + 0x14, my.min(0.70), 0.1, 0.70)
+        && write_f32_range(min_data, mx.min(my), 0.1, 0.93)
+        && { let l = SAFEZONE_LIVE_ADDR.load(Ordering::Acquire); if l != 0 { write_f32_range(l, if mx >= 0.929 { 1.0 } else { mx }, 0.1, 1.0) && write_f32_range(l + 4, if my >= 0.929 { 1.0 } else { my }, 0.1, 1.0) } else { true } }
+}
+
+pub fn set_safezone_min_x(v: f32) -> bool { CUR_SZ_X.store(v.clamp(0.1, 0.93).to_bits(), Ordering::Release); write_safezone_slots() }
+pub fn set_safezone_min_y(v: f32) -> bool { CUR_SZ_Y.store(v.clamp(0.1, 0.93).to_bits(), Ordering::Release); write_safezone_slots() }
+
+
 pub fn register_fov_addrs(cutscene: Option<usize>, tp: Option<usize>, fp: Option<usize>, veh: Option<usize>, veh_h: Option<usize>) {
     if let Some(a) = cutscene {
         CUTSCENE_FOV_ADDR.store(a, Ordering::Release);

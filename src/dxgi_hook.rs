@@ -208,33 +208,39 @@ float4 PSMain(VOut i) : SV_Target {
         float2 p = i.uv;
         float w = glow.z;
         float perim = 2.0 * (w + 1.0);
-        float top_d = p.y;
-        float right_d = (1.0 - p.x) * w;
-        float bot_d = 1.0 - p.y;
-        float left_d = p.x * w;
-        float edge = min(min(top_d, bot_d), min(right_d, left_d));
-        float s;
-        if (edge == top_d)        s = (p.x * w) / perim;
-        else if (edge == right_d) s = (w + p.y) / perim;
-        else if (edge == bot_d)   s = (w + 1.0 + (1.0 - p.x) * w) / perim;
-        else                      s = (2.0 * w + 1.0 + (1.0 - p.y)) / perim;
         float head = frac(glow.x / 2.3);
-        float behind = frac(head - s);
-        float trail = exp(-behind * 11.0) * smoothstep(0.42, 0.0, behind);
-        float core = exp(-edge * 170.0) * 0.90;
-        float halo = exp(-edge * 34.0) * 0.28;
         float lap = smoothstep(0.0, 0.20, glow.x) * smoothstep(5.4, 4.3, glow.x);
-        float intensity = (core + halo) * trail * lap;
-        float phase = frac(s * 2.0 - glow.x * 0.55);
         float3 c1 = float3(0.21, 0.98, 0.96);
         float3 c2 = float3(1.00, 0.30, 0.62);
         float3 c3 = float3(1.00, 0.55, 0.26);
         float3 c4 = float3(0.55, 0.23, 1.00);
-        float3 col = (phase < 0.25) ? lerp(c1, c2, phase * 4.0)
-                   : (phase < 0.50) ? lerp(c2, c3, (phase - 0.25) * 4.0)
-                   : (phase < 0.75) ? lerp(c3, c4, (phase - 0.50) * 4.0)
-                                    : lerp(c4, c1, (phase - 0.75) * 4.0);
-        return float4(col, saturate(intensity));
+        float4 eds[4];
+        eds[0] = float4(p.y,            (p.x * w) / perim,                      0.0, 0.0);
+        eds[1] = float4((1.0 - p.x)*w,  (w + p.y) / perim,                      0.0, 0.0);
+        eds[2] = float4(1.0 - p.y,      (w + 1.0 + (1.0 - p.x) * w) / perim,    0.0, 0.0);
+        eds[3] = float4(p.x * w,        (2.0 * w + 1.0 + (1.0 - p.y)) / perim,  0.0, 0.0);
+        float inv_a = 1.0;
+        float a_sum = 0.0;
+        float3 c_acc = float3(0.0, 0.0, 0.0);
+        [unroll]
+        for (int k = 0; k < 4; k++) {
+            float d = eds[k].x;
+            float s = eds[k].y;
+            float dt = frac(head - s + 0.5) - 0.5;
+            float tr = (dt >= 0.0)
+                ? exp(-dt * 11.0) * smoothstep(0.42, 0.0, dt)
+                : exp(dt * 42.0) * smoothstep(-0.06, 0.0, dt);
+            float e_a = saturate((exp(-d * 170.0) * 0.90 + exp(-d * 34.0) * 0.28) * tr * lap);
+            float ph = frac(s * 2.0 - glow.x * 0.55);
+            float3 ec = (ph < 0.25) ? lerp(c1, c2, ph * 4.0)
+                      : (ph < 0.50) ? lerp(c2, c3, (ph - 0.25) * 4.0)
+                      : (ph < 0.75) ? lerp(c3, c4, (ph - 0.50) * 4.0)
+                                    : lerp(c4, c1, (ph - 0.75) * 4.0);
+            inv_a *= (1.0 - e_a);
+            a_sum += e_a;
+            c_acc += ec * e_a;
+        }
+        return float4(c_acc / max(a_sum, 1e-5), saturate(1.0 - inv_a));
     }
     return tex.Sample(smp, i.uv);
 }
@@ -500,7 +506,7 @@ impl Renderer {
             fence, fence_val: 0, fence_evt, backbufs: Vec::new(),
         };
         unsafe { r.init_backbufs(sc, buf_count) };
-        log::info("d3d12: in-game overlay renderer ready (press F10 to toggle, Esc to close)");
+        log::info("d3d12: in-game overlay renderer ready (press F12 to toggle)");
         Some(r)
     }
 
@@ -973,7 +979,7 @@ unsafe fn install_input_hooks() {
     if user32.is_null() { return; }
     let mods = [
         unsafe { GetModuleHandleW(std::ptr::null()) },
-        unsafe { GetModuleHandleW(wide("SDL3.dll").as_ptr()) },
+        unsafe { GetModuleHandleW(wide("SDL3.dll").as_ptr()) }, unsafe { GetModuleHandleW(wide("larp_runtime.dll").as_ptr()) }, unsafe { GetModuleHandleW(wide("larp_hal.dll").as_ptr()) },
     ];
     let table: [(&[u8], &AtomicUsize, usize); 5] = [
         (b"GetRawInputData\0", &ORIG_GET_RAW_INPUT_DATA, hook_get_raw_input_data as *const () as usize),

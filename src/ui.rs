@@ -106,8 +106,8 @@ const SLIDERS: [SliderDef; 8] = [
     SliderDef { label: "Vehicle FOV",      min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "Cutscene FOV",       min: 0.50, max: 2.00, default: 1.00, restart: false },
     SliderDef { label: "Vehicle Cam Height", min: -1.50, max: 3.00, default: 0.00, restart: false },
-    SliderDef { label: "Safe Zone Min X",  min: 0.10, max: 0.93, default: 0.93, restart: true },
-    SliderDef { label: "Safe Zone Min Y",  min: 0.10, max: 0.93, default: 0.93, restart: true },
+    SliderDef { label: "Safe Zone Min X",  min: 0.10, max: 0.93, default: 0.93, restart: false },
+    SliderDef { label: "Safe Zone Min Y",  min: 0.10, max: 0.93, default: 0.93, restart: false },
     SliderDef { label: "HUD Scale",        min: 0.80, max: 2.00, default: 1.00, restart: true },
 ];
 
@@ -313,6 +313,8 @@ fn apply_slider_value(i: usize, v: f32) {
         2 => { let _ = live::set_veh_fov(v); }
         3 => { let _ = live::set_cutscene_fov(v); }
         4 => { let _ = live::set_veh_height(v); }
+        5 => { let _ = live::set_safezone_min_x(v); }
+        6 => { let _ = live::set_safezone_min_y(v); }
         _ => {}
     }
 }
@@ -346,7 +348,7 @@ fn update_slider_from_x(st: &mut UiState, i: usize, lx: i32) {
     if (st.values[i] - rounded).abs() > 0.001 {
         st.values[i] = rounded;
         apply_slider_value(i, rounded);
-        st.status = if d.restart { "Restart required for this setting".to_string() } else { String::new() };
+        st.status = if d.restart { "Restart required for this setting".to_string() } else if i == 5 || i == 6 { "Reopen HUD/menu to apply".to_string() } else { String::new() };
         st.dirty = true;
     }
 }
@@ -935,9 +937,16 @@ pub fn take_dirty_rgba() -> Option<Vec<u8>> {
             let y_lbl = slider_y(i) + 1;
             SelectObject(hdc, f_label);
             draw_str(hdc, d.label, Rect { l: PAD, t: y_lbl, r: 180, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_TEXT);
-            if d.restart {
+            let hint = if d.restart {
+                Some("(restart required)")
+            } else if i == 5 || i == 6 {
+                Some("(reopen HUD/menu)")
+            } else {
+                None
+            };
+            if let Some(h) = hint {
                 SelectObject(hdc, f_sub);
-                draw_str(hdc, "(restart required)", Rect { l: 146, t: y_lbl, r: 292, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_CORAL);
+                draw_str(hdc, h, Rect { l: 146, t: y_lbl, r: 292, b: y_lbl + 20 }, DT_LEFT | DT_VCENTER, COL_CORAL);
             }
             SelectObject(hdc, f_label);
             draw_str(
