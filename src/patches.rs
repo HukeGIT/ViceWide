@@ -1144,7 +1144,7 @@ fn offsets(v: &[usize]) -> String {
 /// Game builds the offsets here are for: (PE TimeDateStamp, SizeOfImage) of the mapped game image, version.
 const BUILDS: [(u32, u32, &str); 2] = [(0x6AF783D4, 0xB06D000, "1.0.2.1"), (0x6AF783D4, 0xB545000, "1.0.2.1")];
 /// The game image is far larger than anything else VIctory maps (victory.exe itself is about 17 MB).
-const GAME_MIN_SIZE: u32 = 0x4000000;
+const GAME_MIN_SIZE: u32 = 0x8000000;
 
 /// (TimeDateStamp, SizeOfImage) from a mapped image's PE header.
 fn image_id(read: Read) -> Option<(u32, u32)> {
@@ -1313,6 +1313,7 @@ fn patch_larp_runtime(o: &Options) {
 pub fn memory_patcher(o: Options) {
     patch_larp_runtime(&o);
     let start = std::time::Instant::now();
+    let mut nvbc_settled = false;
     let (mut hud_mem, mut hud_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, stub page)
     let (mut pages_mem, mut pages_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, page array)
     let mut seen: Vec<(usize, (u32, u32), bool)> = vec![]; // (base, id, patchable)
@@ -1337,17 +1338,32 @@ pub fn memory_patcher(o: Options) {
                 };
                 if !ok { addr = m.base + m.size.max(0x1000); continue }
                 if id.1 == 0xB06D000 && read(PRESET_TABLE + 64, 8) == Some(vec![0x00, 0x0f, 0x00, 0x00, 0x70, 0x08, 0x00, 0x00]) { addr = m.base + m.size.max(0x1000); continue }
-                if id.1 == 0xB545000 && start.elapsed() < std::time::Duration::from_secs(4) { addr = m.base + m.size.max(0x1000); continue }
+                if id.1 == 0xB545000 {
+                    let elapsed = start.elapsed();
+                    if elapsed < std::time::Duration::from_secs(4) { addr = m.base + m.size.max(0x1000); continue }
+                    if elapsed < std::time::Duration::from_secs(30) {
+                        if let Some(hdr) = read(0xB06D000, 44) {
+                            if &hdr[0..8] == b"NVIBC001" {
+                                let ready = u32::from_le_bytes([hdr[40], hdr[41], hdr[42], hdr[43]]) == 1;
+                                if !ready {
+                                    addr = m.base + m.size.max(0x1000);
+                                    continue;
+                                }
+                                if !nvbc_settled { nvbc_settled = true; std::thread::sleep(std::time::Duration::from_millis(500)); }
+                            }
+                        }
+                    }
+                }
                 if !hud_tried && hud_k(&o).is_some() && read(SETVP, 6) == Some(hex("56574883ec68")) {
                     hud_tried = true;
                     hud_mem = alloc_near(base, &read, HUD_MEM).map(|m| (base, m));
-                    if hud_mem.is_none() { eprintln!("uw: no memory near the game for the HUD scale"); }
+                    if hud_mem.is_none() { crate::log::info("uw: no memory near the game for the HUD scale (alloc_near failed)"); }
                 }
                 let hud_at = hud_mem.filter(|h| h.0 == base).map(|h| h.1 - base);
                 if !pages_tried && pool_px(&o).is_some() && read(0x1d488b1, 5) == Some(hex("be602c0000")) {
                     pages_tried = true;
                     pages_mem = alloc_near(base, &read, PAGES_MEM).map(|m| (base, m));
-                    if pages_mem.is_none() { eprintln!("uw: no memory near the game for the page pool"); }
+                    if pages_mem.is_none() { crate::log::info("uw: no memory near the game for the page pool (alloc_near failed)"); }
                 }
                 let pages_at = pages_mem.filter(|h| h.0 == base).map(|h| h.1 - base);
                 // native: disable_upscaling, or the game's render scale is 1.0 already (a fork's VICTORY_RENDER_SCALE=1)
