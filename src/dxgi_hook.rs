@@ -979,7 +979,7 @@ unsafe fn install_input_hooks() {
     if user32.is_null() { return; }
     let mods = [
         unsafe { GetModuleHandleW(std::ptr::null()) },
-        unsafe { GetModuleHandleW(wide("SDL3.dll").as_ptr()) }, unsafe { GetModuleHandleW(wide("larp_runtime.dll").as_ptr()) }, unsafe { GetModuleHandleW(wide("larp_hal.dll").as_ptr()) },
+        unsafe { GetModuleHandleW(wide("SDL3.dll").as_ptr()) }, unsafe { GetModuleHandleW(wide("larp_runtime.dll").as_ptr()) }, unsafe { GetModuleHandleW(wide("larp_hal.dll").as_ptr()) }, unsafe { GetModuleHandleW(wide("tequila_native.dll").as_ptr()) },
     ];
     let table: [(&[u8], &AtomicUsize, usize); 5] = [
         (b"GetRawInputData\0", &ORIG_GET_RAW_INPUT_DATA, hook_get_raw_input_data as *const () as usize),
@@ -1015,4 +1015,46 @@ pub unsafe fn inspect_factory(factory: *mut c_void) {
         }
         unsafe { crate::sys::VirtualProtect(slot as *mut c_void, 8, old, &mut old) };
     }
+}
+static ORIG_CREATE_FACTORY1: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CREATE_FACTORY2: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "system" fn hook_create_factory1(riid: *const c_void, out: *mut *mut c_void) -> i32 {
+    let orig = ORIG_CREATE_FACTORY1.load(Ordering::Acquire);
+    if orig == 0 { return 0x8000_4005u32 as i32; }
+    let f: unsafe extern "system" fn(*const c_void, *mut *mut c_void) -> i32 = unsafe { std::mem::transmute(orig) };
+    let hr = unsafe { f(riid, out) };
+    if hr >= 0 && !out.is_null() && !unsafe { (*out).is_null() } {
+        unsafe { inspect_factory(*out) };
+    }
+    hr
+}
+
+unsafe extern "system" fn hook_create_factory2(flags: u32, riid: *const c_void, out: *mut *mut c_void) -> i32 {
+    let orig = ORIG_CREATE_FACTORY2.load(Ordering::Acquire);
+    if orig == 0 { return 0x8000_4005u32 as i32; }
+    let f: unsafe extern "system" fn(u32, *const c_void, *mut *mut c_void) -> i32 = unsafe { std::mem::transmute(orig) };
+    let hr = unsafe { f(flags, riid, out) };
+    if hr >= 0 && !out.is_null() && !unsafe { (*out).is_null() } {
+        unsafe { inspect_factory(*out) };
+    }
+    hr
+}
+
+pub fn install_tequila_factory_hook() {
+    let teq = unsafe { GetModuleHandleW(wide("tequila_native.dll").as_ptr()) };
+    if teq.is_null() { return; }
+    let dxgi = unsafe { LoadLibraryW(wide("dxgi.dll").as_ptr()) };
+    if dxgi.is_null() { return; }
+    let mut count = 0u32;
+    for (name, slot, hook_fn) in [
+        (b"CreateDXGIFactory1\0".as_slice(), &ORIG_CREATE_FACTORY1, hook_create_factory1 as *const () as usize),
+        (b"CreateDXGIFactory2\0".as_slice(), &ORIG_CREATE_FACTORY2, hook_create_factory2 as *const () as usize),
+    ] {
+        let real = unsafe { GetProcAddress(dxgi, name.as_ptr()) } as usize;
+        if real == 0 { continue; }
+        slot.store(real, Ordering::Release);
+        if unsafe { iat_hook_module(teq, real, hook_fn) } { count += 1; }
+    }
+    log::info(&format!("tequila: hooked {count} DXGI factory IAT entries on tequila_native.dll"));
 }

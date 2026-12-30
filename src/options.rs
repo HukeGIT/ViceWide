@@ -1,4 +1,4 @@
-//! uw-options.ini: created once next to the dll, never overwritten. Empty or missing entries mean "off".
+﻿//! uw-options.ini: created once next to the dll, never overwritten. Empty or missing entries mean "off".
 use crate::sys::dll_dir;
 
 const INI_NAME: &str = "vicewide.ini";
@@ -286,7 +286,20 @@ fn larp_sets_output(v: &str) -> bool {
 
 /// The primary monitor's size, if it is inside the range res_x/res_y accept.
 fn screen_size() -> Option<(u32, u32)> {
-    let (w, h) = unsafe { (crate::sys::GetSystemMetrics(0), crate::sys::GetSystemMetrics(1)) }; // SM_CX/CYSCREEN
+    // ENUM_CURRENT_SETTINGS (-1) returns physical pixels regardless of Windows DPI scaling.
+    #[repr(C, align(4))]
+    struct Dm([u8; 220]); // sizeof(DEVMODEW) == 220
+    let mut dm = Dm([0u8; 220]);
+    dm.0[68..70].copy_from_slice(&220u16.to_le_bytes()); // dmSize
+    let (w, h) = unsafe {
+        if crate::sys::EnumDisplaySettingsW(std::ptr::null(), u32::MAX, dm.0.as_mut_ptr().cast()) != 0 {
+            let pw = u32::from_le_bytes(dm.0[172..176].try_into().unwrap()); // dmPelsWidth
+            let ph = u32::from_le_bytes(dm.0[176..180].try_into().unwrap()); // dmPelsHeight
+            (pw as i32, ph as i32)
+        } else {
+            (crate::sys::GetSystemMetrics(0), crate::sys::GetSystemMetrics(1)) // SM_CX/CYSCREEN fallback
+        }
+    };
     ((640..=7680).contains(&w) && (360..=4320).contains(&h)).then_some((w as u32, h as u32))
 }
 

@@ -1,4 +1,4 @@
-//! Win32 declarations and small helpers shared by the modules.
+﻿//! Win32 declarations and small helpers shared by the modules.
 #![allow(unsafe_code, non_snake_case)]
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -31,6 +31,7 @@ unsafe extern "system" {
     pub fn GetMonitorInfoW(m: *mut c_void, info: *mut MonitorInfo) -> i32;
     pub fn GetForegroundWindow() -> Hwnd;
     pub fn GetSystemMetrics(i: i32) -> i32;
+    pub fn EnumDisplaySettingsW(device: *const u16, mode: u32, devmode: *mut c_void) -> i32;
     pub fn ShowWindow(h: Hwnd, cmd: i32) -> i32;
     pub fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Hwnd, menu: *mut c_void, inst: *mut c_void, param: *mut c_void) -> Hwnd;
     pub fn PeekMessageW(m: *mut Msg, h: Hwnd, min: u32, max: u32, remove: u32) -> i32;

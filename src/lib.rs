@@ -22,6 +22,36 @@ fn set_env(k: &str, v: &str) {
     unsafe { SetEnvironmentVariableW(wide(k).as_ptr(), wide(v).as_ptr()) };
 }
 
+pub(crate) fn is_tequila_native() -> bool {
+    unsafe { !sys::GetModuleHandleW(wide("tequila_native.dll").as_ptr()).is_null() }
+}
+
+fn check_tequila_ultrawide(disable: bool, res: Option<(u32, u32)>) {
+    if !is_tequila_native() { return; }
+    if let Some((w, h)) = res {
+        let mode = format!("{w}x{h}");
+        set_env("LARP_DISPLAY_MODE", &mode);
+        set_env("LARP_RESOLUTION", &mode);
+        log::info(&format!("tequila: set LARP_DISPLAY_MODE/LARP_RESOLUTION={mode}"));
+    }
+    dxgi_hook::install_tequila_factory_hook();
+    if disable {
+        set_env("LARP_ULTRAWIDE", "0");
+        log::info("tequila: detected tequila_native.dll; set LARP_ULTRAWIDE=0 to avoid double-patching");
+    }
+    let env_off = std::env::var("LARP_ULTRAWIDE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+        .unwrap_or(false);
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let cfg = std::path::PathBuf::from(appdata).join("app.tequila.launcher").join("launcher-config.json");
+        if let Ok(text) = std::fs::read_to_string(&cfg) {
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            if compact.contains("\"ultrawide\":true") && !env_off {
+                log::info("warning: Tequila launcher-config.json has ultrawide=true; turn Ultrawide OFF in Tequila if you see conflicts");
+            }
+        }
+    }
+}
 /// Warn early if Wine loaded its builtin d3d12.dll instead of vkd3d-proton.
 fn check_wine_d3d12() {
     let wine = unsafe {
@@ -76,6 +106,7 @@ pub unsafe extern "system" fn DllMain(_h: *mut c_void, reason: u32, _r: *mut c_v
             }
             set_env("VICTORY_RENDER_SCALE", "1");
         }
+        check_tequila_ultrawide(patches::wanted(&o), o.res);
         if patches::wanted(&o) {
             set_env("VICTORY_NO_UW", "1");
             let o2 = o.clone();

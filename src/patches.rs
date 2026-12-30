@@ -1,4 +1,4 @@
-//! The GTA VI v1.0.2.1 patches. Each group is one function returning (rva, expected bytes, new bytes) edits;
+﻿//! The GTA VI v1.0.2.1 patches. Each group is one function returning (rva, expected bytes, new bytes) edits;
 //! `patch_list` collects the groups the options ask for and checks every expected byte first (a different
 //! game build, or an exe that is already patched, changes nothing). To add a fix: write a group function,
 //! call it from `patch_list` under its option, add the key to options.rs.
@@ -310,7 +310,7 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
         // Even 4 GB is not enough for native 8K (VICTORY_RENDER_SCALE=1). The target allocator (+0x193e1df) can take
         // title memory directly (+0x5f3fcc0) and only falls back to that heap when the call fails; the game picks
         // that path per resource (flag 0x40, [rsi+0x45] bit 4) and frees by the heap bit it sets (+0x193e274).
-        // Only divert every target there when the grown heap actually hits the 4 GB cap Ã¢â‚¬â€ forcing it at 3440x1440
+        // Only divert every target there when the grown heap actually hits the 4 GB cap ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â forcing it at 3440x1440
         // native caused Scaleform UI gradient backgrounds/highlights to render invisible on PengVIn.
         if raw_size >= 0xfff0_0000 {
             p.push((0x193e1e3, hex("7514"), hex("eb14")));
@@ -504,7 +504,7 @@ fn lighting(o: &Options, native: bool, hook: u64) -> Vec<Patch> {
 /// Patches that only exist in memory: the menu cave lives in the zero-filled tail of the last .text page,
 /// which is not in the exe file, and points at a static of this dll. `hud_at`: RVA of HUD_MEM fresh bytes for
 /// the HUD stubs (None = no HUD scaling).
-fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>, ui_size: usize) -> Vec<Patch> {
+fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>, ui_size: usize, read: Read) -> Vec<Patch> {
     let Some((rx, ry)) = o.res else { return vec![] };
     // The submenus are laid out at the HUD's factor (hud_k: 4K proportions, then hud_scale), not at 4K's: with hud_scale 1.2
     // the pause map's cursor ring and blips took the 4K layout while the rest of its UI took the scaled one.
@@ -526,9 +526,18 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>, ui_s
         c.extend(pages.to_le_bytes()); // mov esi, pages
         c.extend(hex("4889f148c1e110e8")); // mov rcx, rsi ; shl rcx, 16 ; call
         c.extend(rel(0x5eb2780, AT + c.len() + 4));
-        p.push((AT, hex("b890120000be602c0000480f45f089f1c1e110e8bc9e1604"), c));
+        let mut pp = vec![(AT, hex("b890120000be602c0000480f45f089f1c1e110e8bc9e1604"), c)];
         for d in [0x2473fa4, 0x247407c, 0x24740ef, 0x5eb2790] {
-            p.push((d, rel(0x75eaee0, d + 4).to_vec(), rel(at, d + 4).to_vec()));
+            pp.push((d, rel(0x75eaee0, d + 4).to_vec(), rel(at, d + 4).to_vec()));
+        }
+        let pp_bad = differing(&pp, read);
+        if pp_bad.is_empty() {
+            p.extend(pp);
+        } else {
+            static PP_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !PP_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                crate::log::info(&format!("uw: page pool differs at {}; skipping page pool relocation only", offsets(&pp_bad)));
+            }
         }
     }
     let cave = fit_cave();
@@ -871,7 +880,6 @@ fn fov(scale: f64, read: Read) -> Option<Vec<Patch>> {
 }
 
 const PUBLISH_FOV_CALL: usize = 0x00C6CB20; // call 0x00F51CB0
-const PUBLISH_FOV_TARGET: usize = 0x00F51CB0;
 const PUBLISH_FOV_CAVE: usize = 0x5F40E80;
 const CAM_GAMEPLAY_PTR: usize = 0x099FECE8;
 const CAM_DIRECTOR_PTR: usize = 0x098C14E8;
@@ -879,7 +887,7 @@ const CAM_VIEW_STATE_FN: usize = 0x05073C20;
 const FOV_CLAMP_MIN: usize = 0x05FC6ED8; // 1.0f
 const FOV_CLAMP_MAX: usize = 0x0616C900; // 130.0f
 
-fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f64) -> Vec<u8> {
+fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f64, target: usize) -> Vec<u8> {
     let c = PUBLISH_FOV_CAVE;
     let mut b = Vec::new();
     let patch32 = |buf: &mut Vec<u8>, disp_at: usize, target: usize| {
@@ -986,7 +994,7 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f
     b.extend(hex("488b4c2420"));     // mov rcx, [rsp+0x20]
     b.extend(hex("4883c458"));       // add rsp, 0x58
     b.push(0xe9);
-    b.extend(rel(PUBLISH_FOV_TARGET, c + b.len() + 4));
+    b.extend(rel(target, c + b.len() + 4));
 
     let tp_data = b.len();
     b[tp_disp_at..tp_disp_at + 4].copy_from_slice(&rel(c + tp_data, c + tp_disp_at + 4));
@@ -1006,17 +1014,21 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f
 
 fn gameplay_fov(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f64, read: Read) -> Option<Vec<Patch>> {
     let guard = hex("488d8c24d0010000");
-    let orig_call = hex("e88b512e00");
     let vs_guard = hex("4883ec28e8a7000000");
     if read(PUBLISH_FOV_CALL - 8, 8)? != guard
-        || read(PUBLISH_FOV_CALL, 5)? != orig_call
         || read(CAM_VIEW_STATE_FN, 9)? != vs_guard
     {
         return None;
     }
+    let orig_call = read(PUBLISH_FOV_CALL, 5)?;
+    if orig_call[0] != 0xe8 {
+        return None;
+    }
+    let disp = i32::from_le_bytes([orig_call[1], orig_call[2], orig_call[3], orig_call[4]]);
+    let target = (PUBLISH_FOV_CALL + 5).wrapping_add_signed(disp as isize);
     let mut new_call = vec![0xe8];
     new_call.extend(rel(PUBLISH_FOV_CAVE, PUBLISH_FOV_CALL + 5));
-    let cave = gameplay_fov_cave(tp_scale, fp_scale, veh_scale, veh_height);
+    let cave = gameplay_fov_cave(tp_scale, fp_scale, veh_scale, veh_height, target);
     Some(vec![
         (PUBLISH_FOV_CAVE, vec![0; cave.len()], cave),
         (PUBLISH_FOV_CALL, orig_call, new_call),
@@ -1142,7 +1154,7 @@ fn offsets(v: &[usize]) -> String {
 
 // ---- game version ----
 /// Game builds the offsets here are for: (PE TimeDateStamp, SizeOfImage) of the mapped game image, version.
-const BUILDS: [(u32, u32, &str); 2] = [(0x6AF783D4, 0xB06D000, "1.0.2.1"), (0x6AF783D4, 0xB545000, "1.0.2.1")];
+const BUILDS: [(u32, u32, &str); 3] = [(0x6AF783D4, 0xB06D000, "1.0.2.1"), (0x6AF783D4, 0xB545000, "1.0.2.1"), (0x6AF783D4, 0xB073000, "1.0.2.1")];
 /// The game image is far larger than anything else VIctory maps (victory.exe itself is about 17 MB).
 const GAME_MIN_SIZE: u32 = 0x8000000;
 
@@ -1310,9 +1322,63 @@ fn patch_larp_runtime(o: &Options) {
         crate::log::info("uw: larp_runtime: 0xed5cc7/0xed5cc8 signature not found");
     }
 }
+/// Tequila Native 0.8.x unconditionally writes OWN=1 (SERIES_S_UI=1) and uiResolution=3840x2160
+/// in settings::interface whenever output != 3840x2160 (even with console=series-x and LARP_ULTRAWIDE=0).
+/// Flip [rdi+0x638]=0 and write (rx, ry) into 0x63c/0x640 so the whole UI plane + pause map run in true Series X mode.
+fn patch_tequila_runtime(o: &Options) {
+    let Some((rx, ry)) = o.res else { return };
+    unsafe extern "system" { fn GetModuleHandleA(name: *const u8) -> usize; }
+    let tq = unsafe { GetModuleHandleA(b"tequila_native.dll\0".as_ptr()) };
+    if tq == 0 { return; }
+
+    let Some(dos) = peek(tq, 0x40) else { return };
+    let pe_off = u32::from_le_bytes(dos[0x3c..0x40].try_into().unwrap()) as usize;
+    let Some(pe) = peek(tq + pe_off, 0x60) else { return };
+    let img_sz = u32::from_le_bytes(pe[0x50..0x54].try_into().unwrap()) as usize;
+    let num_sec = u16::from_le_bytes(pe[0x06..0x08].try_into().unwrap()) as usize;
+    let opt_sz = u16::from_le_bytes(pe[0x14..0x16].try_into().unwrap()) as usize;
+    let Some(secs) = peek(tq + pe_off + 0x18 + opt_sz, num_sec * 40) else { return };
+
+    for si in 0..num_sec {
+        let sh = &secs[si * 40..(si + 1) * 40];
+        let chars = u32::from_le_bytes(sh[36..40].try_into().unwrap());
+        if (chars & 0x2000_0000) == 0 { continue; } // executable sections only
+        let va = u32::from_le_bytes(sh[12..16].try_into().unwrap()) as usize;
+        let vsz = u32::from_le_bytes(sh[8..12].try_into().unwrap()) as usize;
+        if va + vsz > img_sz { continue; }
+        let Some(buf) = peek(tq + va, vsz) else { continue };
+        for i in 0..buf.len().saturating_sub(96) {
+            // mov byte [reg+0x638], 1  (reg = rax..rdi; rdi on 0.8.1, rdx on 0.8.2)
+            if buf[i] != 0xc6 || !(0x80..=0x87).contains(&buf[i + 1]) || buf[i + 2..i + 7] != [0x38, 0x06, 0x00, 0x00, 0x01] { continue; }
+            let reg = buf[i + 1] & 7;
+            let w_sig = [0xb9, 0x00, 0x0f, 0x00, 0x00, 0x0f, 0x44, 0xc8, 0x89, 0x88 | reg, 0x3c, 0x06, 0x00, 0x00];
+            let h_sig = [0xb9, 0x70, 0x08, 0x00, 0x00, 0x0f, 0x44, 0xc8, 0x89, 0x88 | reg, 0x40, 0x06, 0x00, 0x00];
+            let win = &buf[i..(i + 128).min(buf.len())];
+            let w_pos = win.windows(w_sig.len()).position(|w| w == &w_sig[..]);
+            let h_pos = win.windows(h_sig.len()).position(|w| w == &h_sig[..]);
+            let (Some(wo), Some(ho)) = (w_pos, h_pos) else { continue };
+            let site = tq + va + i;
+            unsafe {
+                let mut old = 0u32;
+                if VirtualProtect(site as *mut c_void, 128, 0x40, &mut old) != 0 {
+                    *((site + 6) as *mut u8) = 0; // mov byte [rdi+0x638], 0
+                    std::ptr::copy_nonoverlapping(rx.to_le_bytes().as_ptr(), (site + wo + 1) as *mut u8, 4);
+                    std::ptr::copy_nonoverlapping(ry.to_le_bytes().as_ptr(), (site + ho + 1) as *mut u8, 4);
+                    let mut _ig = 0u32;
+                    VirtualProtect(site as *mut c_void, 128, old, &mut _ig);
+                    crate::log::info(&format!("uw: tequila_native: Series X mode at +0x{:x} (0x638=0, 0x63c/0x640={rx}x{ry})", va + i));
+                    return;
+                }
+            }
+        }
+    }
+    crate::log::info("uw: tequila_native: settings::interface 0x638/0x63c/0x640 signature not found");
+}
 pub fn memory_patcher(o: Options) {
     patch_larp_runtime(&o);
+    patch_tequila_runtime(&o);
     let start = std::time::Instant::now();
+    let start_sys = std::time::SystemTime::now();
     let mut nvbc_settled = false;
     let (mut hud_mem, mut hud_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, stub page)
     let (mut pages_mem, mut pages_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, page array)
@@ -1338,20 +1404,40 @@ pub fn memory_patcher(o: Options) {
                 };
                 if !ok { addr = m.base + m.size.max(0x1000); continue }
                 if id.1 == 0xB06D000 && read(PRESET_TABLE + 64, 8) == Some(vec![0x00, 0x0f, 0x00, 0x00, 0x70, 0x08, 0x00, 0x00]) { addr = m.base + m.size.max(0x1000); continue }
+                if id.1 == 0xB073000 {
+                    let elapsed = start.elapsed();
+                    let ready = std::env::var("APPDATA")
+                        .ok()
+                        .map(|a| std::path::PathBuf::from(a).join("app.tequila.launcher").join("logs").join("tequila-native.log"))
+                        .filter(|l| std::fs::metadata(l).and_then(|m| m.modified()).is_ok_and(|t| t >= start_sys))
+                        .and_then(|l| std::fs::read_to_string(l).ok())
+                        .is_some_and(|s| s.contains("everything is in place; the game begins"));
+                    if !ready && elapsed < std::time::Duration::from_secs(180) {
+                        addr = m.base + m.size.max(0x1000);
+                        continue;
+                    }
+                    if elapsed < std::time::Duration::from_secs(4) {
+                        addr = m.base + m.size.max(0x1000);
+                        continue;
+                    }
+                }
                 if id.1 == 0xB545000 {
                     let elapsed = start.elapsed();
                     if elapsed < std::time::Duration::from_secs(4) { addr = m.base + m.size.max(0x1000); continue }
-                    if elapsed < std::time::Duration::from_secs(30) {
-                        if let Some(hdr) = read(0xB06D000, 44) {
-                            if &hdr[0..8] == b"NVIBC001" {
-                                let ready = u32::from_le_bytes([hdr[40], hdr[41], hdr[42], hdr[43]]) == 1;
-                                if !ready {
-                                    addr = m.base + m.size.max(0x1000);
-                                    continue;
-                                }
-                                if !nvbc_settled { nvbc_settled = true; std::thread::sleep(std::time::Duration::from_millis(500)); }
+                    match read(0xB06D000, 44).filter(|hdr| &hdr[0..8] == b"NVIBC001") {
+                        Some(hdr) => {
+                            let ready = u32::from_le_bytes([hdr[40], hdr[41], hdr[42], hdr[43]]) == 1;
+                            if !ready {
+                                addr = m.base + m.size.max(0x1000);
+                                continue;
                             }
+                            if !nvbc_settled { nvbc_settled = true; std::thread::sleep(std::time::Duration::from_millis(500)); }
                         }
+                        None if elapsed < std::time::Duration::from_secs(30) => {
+                            addr = m.base + m.size.max(0x1000);
+                            continue;
+                        }
+                        None => {}
                     }
                 }
                 if !hud_tried && hud_k(&o).is_some() && read(SETVP, 6) == Some(hex("56574883ec68")) {
@@ -1369,7 +1455,7 @@ pub fn memory_patcher(o: Options) {
                 // native: disable_upscaling, or the game's render scale is 1.0 already (a fork's VICTORY_RENDER_SCALE=1)
                 let _native = o.disable_upscaling != DisableUpscaling::Off || full_render_scale(&read).is_some_and(|p| p.is_empty());
                 let ui_size = read(HUD_SITES[0].0, 7).map(|b| (HUD_SITES[0].0 + 7).wrapping_add_signed(i32::from_le_bytes(b[3..7].try_into().unwrap()) as isize)).filter(|&t| t != 0).unwrap_or(UI_SIZE);
-                let extra = memory_only(&o, hud_at, pages_at, ui_size);
+                let extra = memory_only(&o, hud_at, pages_at, ui_size, &read);
                 // Disabled for LMB 0.8.1: tiles.rs rewrites 34 compute shaders past 4096 px and cuts off building/tree shadows beyond ~50m.
                 let extra_bad = differing(&extra, &read);
                 let list = patch_list(&o, &read).map(|mut l| {
@@ -1448,7 +1534,7 @@ pub fn memory_patcher(o: Options) {
                     let veh_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 8);
                     let vh_addr = gp_len.map(|n| base + PUBLISH_FOV_CAVE + n - 4);
                     crate::live::register_fov_addrs(cs_addr, tp_addr, fp_addr, veh_addr, vh_addr);
-                    if id.1 == 0xB545000 {
+                if id.1 == 0xB545000 {
                         if let Some((rx, ry)) = o.res {
                             let call_at = base + 0x1D70B98;
                             if let Some(cb) = peek(call_at, 5) {
@@ -1566,7 +1652,7 @@ mod tests {
         let end = super::FIT_CAVE + c.len();
         assert_eq!(i32::from_le_bytes(c[c.len() - 4..].try_into().unwrap()) as i64, super::DESIGN_GETTER as i64 - end as i64);
         let o = crate::options::Options { res: Some((3440, 1440)), ..Default::default() };
-        let p = super::memory_only(&o, None, None, super::UI_SIZE);
+        let p = super::memory_only(&o, None, None, super::UI_SIZE, &|_, _| None);
         assert!(p.iter().any(|(at, old, new)| *at == super::FIT_HOOK && *old == super::hex("e8497d51ff") && new[0] == 0xe8));
     }
 
@@ -1578,7 +1664,7 @@ mod tests {
         assert!(super::FIT_CAVE + super::fit_cave().len() <= super::SHOWALL_CAVE);
         let o = crate::options::Options { res: Some((3440, 1440)), ..Default::default() };
         let hooked = |p: Vec<super::Patch>| p.iter().any(|x| x.0 == super::SCALE_MODE_READ && x.1 == super::hex("8b86f0000000"));
-        assert!(hooked(super::memory_only(&o, None, None, super::UI_SIZE)));
+        assert!(hooked(super::memory_only(&o, None, None, super::UI_SIZE, &|_, _| None)));
     }
 
     #[test]
@@ -1649,7 +1735,7 @@ mod tests {
 
         let o = crate::options::Options { safezone_min_x: Some(0.5), ..Default::default() };
         assert!(super::wanted(&o));
-        assert!(super::memory_only(&o, None, None, super::UI_SIZE).is_empty());
+        assert!(super::memory_only(&o, None, None, super::UI_SIZE, &|_, _| None).is_empty());
 
         let Err(missing) = super::patch_list(&o, &|_, _| None) else { panic!("expected Err when unmapped") };
         assert_eq!(missing, vec![
