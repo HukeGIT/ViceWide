@@ -1403,7 +1403,9 @@ pub fn memory_patcher(o: Options) {
                     }
                 };
                 if !ok { addr = m.base + m.size.max(0x1000); continue }
-                if id.1 == 0xB06D000 && read(PRESET_TABLE + 64, 8) == Some(vec![0x00, 0x0f, 0x00, 0x00, 0x70, 0x08, 0x00, 0x00]) { addr = m.base + m.size.max(0x1000); continue }
+                // VODKA keeps the stock preset table at 1080p and never rewrites it, so only wait for a fork to rewrite it
+                // when ViceWide changes the resolution itself (otherwise the FOV and camera patches never land).
+                if id.1 == 0xB06D000 && o.res.is_some() && read(PRESET_TABLE + 64, 8) == Some(vec![0x00, 0x0f, 0x00, 0x00, 0x70, 0x08, 0x00, 0x00]) { addr = m.base + m.size.max(0x1000); continue }
                 if id.1 == 0xB073000 {
                     let elapsed = start.elapsed();
                     let ready = std::env::var("APPDATA")
@@ -1481,9 +1483,11 @@ pub fn memory_patcher(o: Options) {
                     if o.disable_upscaling == DisableUpscaling::Full && list.iter().any(|(at, _, _)| *at == 0x007e_9421 || *at == 0x028e_f69a) {
                         crate::log::info(&format!("uw: disable_upscaling = full: disabled active FSR_4K/upscaler patch in memory"));
                     }
+                    // HUD fixes (safe zone, action picker) only when ViceWide owns the HUD: a resolution or a safe zone option.
+                    let hud_owned = o.res.is_some() || o.safezone_min_x.is_some() || o.safezone_min_y.is_some();
                     let mx = o.safezone_min_x.unwrap_or(SAFEZONE_VANILLA_MIN);
                     let my = o.safezone_min_y.unwrap_or(SAFEZONE_VANILLA_MIN);
-                    if !list.iter().any(|(at, _, _)| *at == SAFEZONE_CAVE) {
+                    if !hud_owned {} else if !list.iter().any(|(at, _, _)| *at == SAFEZONE_CAVE) {
                         let sz = safezone_range(mx, my);
                         if differing(&sz, &read).is_empty() {
                             for (at, _, bytes) in sz { unsafe { let mut old = 0u32; if VirtualProtect((base + at) as *mut c_void, bytes.len(), 0x40, &mut old) != 0 { std::ptr::copy_nonoverlapping(bytes.as_ptr(), (base + at) as *mut u8, bytes.len()); let mut _ig = 0u32; VirtualProtect((base + at) as *mut c_void, bytes.len(), old, &mut _ig); } } }
@@ -1492,7 +1496,7 @@ pub fn memory_patcher(o: Options) {
                     } else {
                         crate::live::register_safezone_addrs(base + SAFEZONE_CAVE, base + SAFEZONE_MIN_DATA, mx as f32, my as f32);
                     }
-                    if let Some(pk_cave) = alloc_near(base, &read, 0x1000) {
+                    if !hud_owned {} else if let Some(pk_cave) = alloc_near(base, &read, 0x1000) {
                         let pk_rva = pk_cave.wrapping_sub(base);
                         let (pk_code, pk_sites) = picker_area(pk_rva);
                         if differing(&pk_sites, &read).is_empty() {
