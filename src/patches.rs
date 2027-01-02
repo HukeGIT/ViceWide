@@ -953,8 +953,9 @@ fn gameplay_fov_cave(tp_scale: f64, fp_scale: f64, veh_scale: f64, veh_height: f
     let veh_disp_at = b.len(); b.extend([0; 4]);
     let jmp_apply2 = b.len(); b.extend(hex("eb00"));
 
-    // 1st person
+    // 1st person (also the phone camera in a vehicle): no vehicle height offset, so clear the in-vehicle flag
     let fp_pos = b.len();
+    b.extend(hex("c644244c00"));     // mov byte [rsp+0x4c], 0
     b.extend(hex("c5fa1005"));       // vmovss xmm0, [fp_scale]
     let fp_disp_at = b.len(); b.extend([0; 4]);
 
